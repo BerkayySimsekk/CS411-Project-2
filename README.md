@@ -1,21 +1,16 @@
 # EasyHRM — Modular Enterprise HRM Platform (Phase 0 Base)
 
-A modular, API-first **Human Resources Management (HRM)** platform built as a **Modular Monolith** (`FastAPI` + `SQLAlchemy 2.0` + `PostgreSQL / SQLite` + `React 18 / TypeScript / Tailwind CSS`) designed for **4 teammates working in parallel** without Git merge conflicts or Day-1 data blockers.
+A modular, API-first **Human Resources Management (HRM)** platform built as a **Modular Monolith** (`FastAPI` + `SQLAlchemy 2.0` + `SQLite` + `React 18 / TypeScript / Tailwind CSS`) designed for **4 teammates working in parallel** without Git merge conflicts or Day-1 data blockers.
 
 ---
 
-## 1. Quick Start (Under 2 Minutes)
+## 1. Quick Start
 
-### Option A: Start PostgreSQL 16 with Docker (Recommended)
-```bash
-docker compose up -d
-```
-*(Don't have Docker running right now? Skip straight to Step 2 — the backend automatically falls back to local SQLite `backend/hrm_dev.db`!)*
-
-### Step 2: Setup & Seed Backend
-```bash
+### Step 1: Setup, Seed & Start Backend
+```powershell
 cd backend
 python -m venv .venv
+
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 # macOS / Linux:
@@ -23,15 +18,16 @@ python -m venv .venv
 
 pip install -r requirements.txt
 
-# Seed 150+ employees, 6 departments, 24-month HR history & 3 demo personas:
+# Seed 150+ employees, 6 departments, 24-month HR history & 3 demo personas into backend/hrm_dev.db:
 python -m scripts.seed
 
-# Start FastAPI server (http://localhost:8000 | Swagger UI: http://localhost:8000/docs):
+# Start FastAPI server (http://127.0.0.1:8000 | Swagger UI: http://127.0.0.1:8000/docs):
 uvicorn app.main:app --reload --port 8000
 ```
 
-### Step 3: Start Frontend
-```bash
+### Step 2: Start Frontend
+Open a second terminal:
+```powershell
 cd frontend
 npm install
 npm run dev
