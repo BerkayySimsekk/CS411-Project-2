@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --oxd-primary-one-color: #ff7b1d;
+  --oxd-primary-font-color: #ffffff;
+  --oxd-secondary-four-color: #76bc21;
+  --oxd-secondary-font-color: #ffffff;
+  --oxd-primary-gradient-start-color: #ff920b;
+  --oxd-primary-gradient-end-color: #f35c17;
+  --oxd-interface-gray-lighten-2-color: #f6f5fb;
+  --oxd-interface-gray-darken-1-color: #64728c;
+  --oxd-interface-gray-darken-2-color: #38455d;
+}
+
+@layer components {
+  .oxd-topbar-gradient {
+    background-image: linear-gradient(
+      90deg,
+      var(--oxd-primary-gradient-start-color) 0%,
+      var(--oxd-primary-gradient-end-color) 90%
+    );
+  }
+
+  .oxd-active-pill {
+    background-image: linear-gradient(
+      90deg,
+      var(--oxd-primary-gradient-start-color) 0%,
+      var(--oxd-primary-gradient-end-color) 100%
+    );
+    color: var(--oxd-primary-font-color);
+    box-shadow: 0 4px 12px rgba(243, 92, 23, 0.28);
+  }
+
+  .oxd-card {
+    @apply rounded-[20px] bg-white;
+    box-shadow: 0px 5px 20px -2px rgba(56, 69, 93, 0.07);
+  }
+
+  .oxd-input {
+    @apply block w-full rounded-xl border border-[#D8DCE6] bg-white px-3.5 py-2.5 text-sm text-[#38455D] placeholder-[#9AA5B8] transition focus:border-[#FF7B1D] focus:outline-none focus:ring-2 focus:ring-[#FF7B1D]/20;
+  }
+
+  .oxd-btn-main {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-[#FF7B1D] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#e8660c] disabled:opacity-50;
+  }
+
+  .oxd-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-[#76BC21] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#64a319] disabled:opacity-50;
+  }
+}
+
+/* Subtle OXD scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d0d5e0;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9aa5b8;
+}
