@@ -1,12 +1,12 @@
 """
-Module 1 (Person 1) Service Layer.
+Module 1 (Core HR & Workforce Administration) Summary Service.
 
-TODO (Person 1): Implement domain services here:
-  - 1.2.1 Employee Information Management (HRIS CRUD, contracts, job history)
-  - 1.2.2 Organization & Position Management (Org chart tree, headcount vs budget)
-  - 1.2.3 Time, Attendance & Leave Management (Clock in/out, leave balances & workflow_hook)
-  - 1.2.4 Payroll & Benefits Administration (Monthly payroll run calculator & payslips)
-  - 1.2.5 Employee Self-Service (ESS endpoints scoped to current_user.employee_id)
+Domain implementations live in cohesive sub-services:
+  - hris_service.py       (1.2.1 Employee Information Management & Digital Records)
+  - org_service.py        (1.2.2 Organization & Position Management)
+  - time_leave_service.py (1.2.3 Time, Attendance & Leave Management)
+  - payroll_service.py    (1.2.4 Payroll & Benefits Administration)
+  - ess_service.py        (1.2.5 Employee Self-Service & Security Audit Trail)
 """
 
 from sqlalchemy import func, select

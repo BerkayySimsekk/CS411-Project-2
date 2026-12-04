@@ -19,7 +19,7 @@ function EmblemMark({ size = 40 }: { size?: number }) {
     >
       {/* Warm Orange Sun Core */}
       <circle cx="32" cy="21" r="9.5" fill="url(#easyhrm_orange_grad)" />
-      {/* Signature OrangeHRM-inspired sweeping people/sun arc */}
+      {/* Sweeping horizon arc */}
       <path
         d="M11 38.5C15.5 29.5 24.2 26 32 26C39.8 26 48.5 29.5 53 38.5C47.4 34.4 40.1 32.2 32 32.2C23.9 32.2 16.6 34.4 11 38.5Z"
         fill="#FF7B1D"

@@ -7,7 +7,7 @@ export default {
         sans: ['"Nunito Sans"', "Inter", "system-ui", "-apple-system", "sans-serif"],
       },
       colors: {
-        oxd: {
+        hrm: {
           primary: "#FF7B1D",
           primaryDark: "#E8660C",
           primarySoft: "#FFF3E8",
@@ -23,9 +23,9 @@ export default {
         },
       },
       boxShadow: {
-        oxd: "0px 5px 20px -2px rgba(56, 69, 93, 0.07)",
-        oxdSide: "4px 0px 26px rgba(56, 69, 93, 0.08)",
-        oxdBrand: "0px 16px 35px 0px rgba(0, 0, 0, 0.08)",
+        hrm: "0px 5px 20px -2px rgba(56, 69, 93, 0.07)",
+        hrmSide: "4px 0px 26px rgba(56, 69, 93, 0.08)",
+        hrmBrand: "0px 16px 35px 0px rgba(0, 0, 0, 0.08)",
       },
     },
   },

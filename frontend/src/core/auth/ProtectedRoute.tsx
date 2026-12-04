@@ -31,7 +31,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return (
       <div className="mx-auto max-w-xl py-14">
-        <div className="oxd-card p-8">
+        <div className="hrm-card p-8">
           <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#FFF3E8] text-[#FF7B1D]">
             <ShieldAlert className="h-6 w-6" />
           </div>
@@ -53,7 +53,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
             .
           </p>
           <div className="mt-6 flex items-center gap-3">
-            <Link to="/" className="oxd-btn-main">
+            <Link to="/" className="hrm-btn-main">
               Return to Dashboard
             </Link>
           </div>

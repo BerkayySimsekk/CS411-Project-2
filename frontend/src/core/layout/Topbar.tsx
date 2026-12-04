@@ -46,7 +46,7 @@ export function Topbar({ onOpenMobileMenu }: TopbarProps) {
     .join("")
     .toUpperCase();
 
-  // Determine active module & active sub-page for OrangeHRM breadcrumb + contextual sub-bar
+  // Determine active module & active sub-page for breadcrumb + contextual sub-bar
   const activeModule = REGISTERED_MODULES.find(
     (mod) =>
       location.pathname === mod.basePath ||
@@ -72,8 +72,8 @@ export function Topbar({ onOpenMobileMenu }: TopbarProps) {
   return (
     <>
       <header className="sticky top-0 z-20">
-        {/* 1. OXD Signature Orange Gradient Header Bar */}
-        <div className="oxd-topbar-gradient flex min-h-[60px] items-center justify-between px-5 text-white lg:px-8">
+        {/* 1. Primary Gradient Header Bar */}
+        <div className="hrm-topbar-gradient flex min-h-[60px] items-center justify-between px-5 text-white lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -99,7 +99,7 @@ export function Topbar({ onOpenMobileMenu }: TopbarProps) {
             </div>
           </div>
 
-          {/* Right User Profile Pill Dropdown (oxd-userdropdown) */}
+          {/* Right User Profile Pill Dropdown */}
           <div ref={dropdownRef} className="relative">
             <button
               type="button"
@@ -178,7 +178,7 @@ export function Topbar({ onOpenMobileMenu }: TopbarProps) {
           </div>
         </div>
 
-        {/* 2. OXD White Contextual Sub-Navigation Bar (oxd-topbar-body) */}
+        {/* 2. Contextual Sub-Navigation Bar */}
         <div className="flex min-h-[46px] items-center justify-between border-b border-[#E8EAEF] bg-white px-5 shadow-[0_2px_8px_rgba(56,69,93,0.03)] lg:px-8">
           <div className="flex items-center gap-2 overflow-x-auto py-1.5">
             {allowedSubTabs.length > 0 ? (
@@ -207,7 +207,7 @@ export function Topbar({ onOpenMobileMenu }: TopbarProps) {
         </div>
       </header>
 
-      {/* OrangeHRM-style About Modal (matches About.vue) */}
+      {/* Platform About Modal */}
       {aboutOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#38455D]/40 p-4 backdrop-blur-[1px]">
           <div className="w-full max-w-[440px] rounded-[20px] bg-white p-6 shadow-2xl">

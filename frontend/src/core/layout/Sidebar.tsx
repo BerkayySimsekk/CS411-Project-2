@@ -256,12 +256,12 @@ export function Sidebar({
                       isCompact
                         ? `ml-[20px] w-[44px] rounded-full pl-[13px] ${
                             active
-                              ? "oxd-active-pill font-bold"
+                              ? "hrm-active-pill font-bold"
                               : "text-[#64728C] hover:bg-[#FFF3E8] hover:text-[#FF7B1D]"
                           }`
                         : `ml-0 ${isMobileDrawer ? "w-[252px]" : "w-[244px]"} gap-3.5 rounded-r-full pl-[33px] pr-4 ${
                             active
-                              ? "oxd-active-pill font-bold"
+                              ? "hrm-active-pill font-bold"
                               : "font-semibold text-[#64728C] hover:bg-[#FFF3E8] hover:text-[#FF7B1D]"
                           }`
                     }`}

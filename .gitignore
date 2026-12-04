@@ -10,6 +10,7 @@ env/
 *.db
 *.sqlite3
 backend/.env
+backend/uploads/
 
 # Node / Frontend
 node_modules/

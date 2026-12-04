@@ -21,7 +21,7 @@ export function ModuleStarterView({
 
   if (isLoading) {
     return (
-      <div className="oxd-card flex items-center gap-3 p-8 text-sm font-semibold text-[#64728C]">
+      <div className="hrm-card flex items-center gap-3 p-8 text-sm font-semibold text-[#64728C]">
         <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#FF7B1D] border-t-transparent" />
         Fetching live module starter data...
       </div>
@@ -38,8 +38,8 @@ export function ModuleStarterView({
 
   return (
     <div className="space-y-6">
-      {/* OXD Paper Header Container */}
-      <div className="oxd-card p-6">
+      {/* Module Header Container */}
+      <div className="hrm-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -83,7 +83,7 @@ export function ModuleStarterView({
       {/* Live DB Proof Metrics */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {data.metrics.map((m) => (
-          <div key={m.label} className="oxd-card p-5">
+          <div key={m.label} className="hrm-card p-5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#64728C]">
                 {m.label}
@@ -101,7 +101,7 @@ export function ModuleStarterView({
       </div>
 
       {/* Specification Deliverable Checklist */}
-      <div className="oxd-card p-6">
+      <div className="hrm-card p-6">
         <h2 className="text-[15px] font-extrabold text-[#38455D]">
           {data.owner_slot} Implementation Checklist (Stage 1+)
         </h2>

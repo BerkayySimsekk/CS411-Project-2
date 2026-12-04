@@ -2,36 +2,36 @@ import { Link } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
 import {
   ArrowRight,
-  Briefcase,
-  ClipboardCheck,
-  Clock,
+  Building2,
+  CalendarDays,
   Layers,
   Mail,
   ShieldCheck,
-  Zap,
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { apiFetch } from "../api/client";
 import { REGISTERED_MODULES } from "../../modules/registry";
 import type { ModuleStarterSummary } from "../types";
 
-const ACTION_ICON_TONES = [
-  "bg-[#F1F9E8] text-[#64A319]",
-  "bg-[#FFF3E8] text-[#FF7B1D]",
-  "bg-[#E0F2FE] text-[#0284C7]",
-  "bg-[#FEF3C7] text-[#D97706]",
-];
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
 
 export function WorkspaceHomePage() {
   const { user } = useAuth();
   if (!user) return null;
 
-  const initials = user.full_name
-    .split(" ")
-    .map((p) => p[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
+  const firstName = user.full_name.split(" ")[0] || user.full_name;
+
+  const formattedDate = new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date());
 
   const accessibleModules = REGISTERED_MODULES.filter((m) =>
     m.allowedRoles.includes(user.role)
@@ -48,169 +48,63 @@ export function WorkspaceHomePage() {
     .filter((m) => Boolean(m.homeWidget))
     .map((m) => ({ id: m.id, Widget: m.homeWidget! }));
 
-  // Collect 1 live headline metric from each accessible module for the OXD "My Actions" widget
-  const actionHighlights = accessibleModules.map((mod, idx) => {
-    const firstMetric = summaryQueries[idx]?.data?.metrics?.[0];
-    return {
-      mod,
-      metricLabel: firstMetric?.label ?? mod.groupLabel,
-      metricValue: firstMetric?.value ?? "Live",
-      tone: ACTION_ICON_TONES[idx % ACTION_ICON_TONES.length],
-    };
-  });
-
   return (
     <div className="space-y-6">
-      {/* 1. OrangeHRM 3-Column Dashboard Widget Row (Time at Work · My Actions · Quick Launch) */}
-      <section className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {/* Widget A: Time at Work / Active Employee Profile */}
-        <div className="oxd-card flex flex-col justify-between p-5">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#FFF3E8] text-[#FF7B1D]">
-                <Clock className="h-4 w-4" />
-              </span>
-              <h2 className="text-[14px] font-extrabold text-[#38455D]">
-                Time at Work
-              </h2>
-            </div>
-            <hr className="my-3.5 border-[#E8EAEF]" />
-
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#FF920B] to-[#F35C17] text-sm font-extrabold text-white shadow-sm">
-                {initials}
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[15px] font-extrabold text-[#38455D]">
-                  {user.full_name}
-                </div>
-                <div className="truncate text-xs font-semibold text-[#64728C]">
-                  {user.job_title ?? "Team Member"}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center justify-between rounded-2xl bg-[#F6F5FB] px-4 py-3">
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#64728C]">
-                  Workforce Status
-                </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-xs font-extrabold text-[#38455D]">
-                  <span className="h-2 w-2 rounded-full bg-[#76BC21]" />
-                  Active Session · {user.department_name ?? "HQ"}
-                </div>
-              </div>
-              <Link
-                to="/core-hr"
-                title="Open Core HR"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FF7B1D] text-white shadow-sm transition hover:bg-[#e8660c]"
-              >
-                <Briefcase className="h-4 w-4" />
-              </Link>
-            </div>
+      {/* 1. Borderless Editorial Header directly on canvas */}
+      <header className="flex flex-col justify-between gap-3 border-b border-[#E3E6EE] pb-5 pt-1 sm:flex-row sm:items-end px-1">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF7B1D]">
+            <CalendarDays className="h-3.5 w-3.5" />
+            <span>{formattedDate}</span>
           </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-[#E8EAEF] pt-3 text-xs">
-            <span className="inline-flex items-center gap-1.5 truncate font-semibold text-[#64728C]">
-              <Mail className="h-3.5 w-3.5 shrink-0 text-[#9AA5B8]" />
-              <span className="truncate">{user.email}</span>
+          <h1 className="mt-1.5 truncate text-2xl font-extrabold tracking-tight text-[#38455D] sm:text-[26px]">
+            {getTimeGreeting()}, {firstName}
+          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs font-semibold text-[#64728C]">
+            <span className="font-bold text-[#38455D]">
+              {user.job_title ?? "Team Member"}
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F1F9E8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#5B9814]">
-              <ShieldCheck className="h-3 w-3" />
-              {user.role}
+            {user.department_name && (
+              <span className="inline-flex items-center gap-1">
+                <Building2 className="h-3.5 w-3.5 text-[#9AA5B8]" />
+                {user.department_name}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1">
+              <Mail className="h-3.5 w-3.5 text-[#9AA5B8]" />
+              {user.email}
             </span>
           </div>
         </div>
 
-        {/* Widget B: My Actions & Live Pulse (matches MyActionSummaryWidget.vue) */}
-        <div className="oxd-card flex flex-col justify-between p-5">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#FFF3E8] text-[#FF7B1D]">
-                <ClipboardCheck className="h-4 w-4" />
-              </span>
-              <h2 className="text-[14px] font-extrabold text-[#38455D]">
-                My Actions &amp; Live Summary
-              </h2>
-            </div>
-            <hr className="my-3.5 border-[#E8EAEF]" />
-
-            <div className="space-y-2.5">
-              {actionHighlights.map(({ mod, metricLabel, metricValue, tone }) => {
-                const Icon = mod.icon;
-                return (
-                  <Link
-                    key={mod.id}
-                    to={mod.basePath}
-                    className="group flex items-center gap-3 rounded-xl px-2 py-1.5 transition hover:bg-[#F6F5FB]"
-                  >
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${tone}`}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0 flex-1 text-xs">
-                      <span className="font-extrabold text-[#38455D] group-hover:text-[#FF7B1D]">
-                        ({metricValue})
-                      </span>{" "}
-                      <span className="font-semibold text-[#64728C]">
-                        {metricLabel}
-                      </span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mt-4 border-t border-[#E8EAEF] pt-3 text-[11px] font-semibold text-[#64728C]">
-            Showing live records from {accessibleModules.length} authorized
-            modules
-          </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#38455D] shadow-sm ring-1 ring-[#E8EAEF]">
+            <span className="h-2 w-2 rounded-full bg-[#76BC21]" />
+            Active Workspace
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#F1F9E8] px-3 py-1 text-[11px] font-extrabold text-[#5B9814] ring-1 ring-[#CBE8A8]/70">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {user.role}
+          </span>
         </div>
+      </header>
 
-        {/* Widget C: Quick Launch (matches QuickLaunchWidget.vue) */}
-        <div className="oxd-card flex flex-col justify-between p-5 md:col-span-2 xl:col-span-1">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#FFF3E8] text-[#FF7B1D]">
-                <Zap className="h-4 w-4" />
-              </span>
-              <h2 className="text-[14px] font-extrabold text-[#38455D]">
-                Quick Launch
-              </h2>
-            </div>
-            <hr className="my-3.5 border-[#E8EAEF]" />
+      {/* 2. First Elevated Card: Shift & Leave Bar (plus any additional module widgets) */}
+      {plugInWidgets.length > 0 && (
+        <section
+          className={
+            plugInWidgets.length === 1
+              ? "grid grid-cols-1 gap-5"
+              : "grid grid-cols-1 gap-5 lg:grid-cols-2"
+          }
+        >
+          {plugInWidgets.map(({ id, Widget }) => (
+            <Widget key={id} />
+          ))}
+        </section>
+      )}
 
-            <div className="grid grid-cols-2 gap-3 pt-1 sm:grid-cols-3">
-              {accessibleModules.map((mod) => {
-                const Icon = mod.icon;
-                return (
-                  <Link
-                    key={mod.id}
-                    to={mod.basePath}
-                    className="group flex flex-col items-center rounded-2xl p-2.5 text-center transition hover:bg-[#FFF9F4]"
-                  >
-                    <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F6F5FB] text-[#64728C] transition group-hover:bg-[#FFF3E8] group-hover:text-[#FF7B1D]">
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <span className="mt-2 line-clamp-2 text-[11px] font-bold leading-tight text-[#64728C] group-hover:text-[#38455D]">
-                      {mod.groupLabel}
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mt-4 border-t border-[#E8EAEF] pt-3 text-[11px] font-semibold text-[#64728C]">
-            1-click shortcuts filtered for role{" "}
-            <span className="font-extrabold text-[#38455D]">{user.role}</span>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Platform Module Cards (OXD Paper Containers) */}
+      {/* 3. Platform Module Cards */}
       <section>
         <div className="mb-3.5 flex items-center gap-2 px-1">
           <Layers className="h-4 w-4 text-[#FF7B1D]" />
@@ -229,7 +123,7 @@ export function WorkspaceHomePage() {
             return (
               <div
                 key={mod.id}
-                className="oxd-card flex flex-col justify-between p-6 transition hover:shadow-lg"
+                className="hrm-card flex flex-col justify-between p-6 transition hover:shadow-lg"
               >
                 <div>
                   <div className="flex items-center justify-between gap-3">
@@ -282,15 +176,6 @@ export function WorkspaceHomePage() {
           })}
         </div>
       </section>
-
-      {/* 3. Optional Plug-In Module Widgets (Stage 1+ homeWidget extension hook) */}
-      {plugInWidgets.length > 0 && (
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {plugInWidgets.map(({ id, Widget }) => (
-            <Widget key={id} />
-          ))}
-        </section>
-      )}
     </div>
   );
 }

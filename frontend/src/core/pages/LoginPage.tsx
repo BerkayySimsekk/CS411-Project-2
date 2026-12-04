@@ -53,7 +53,7 @@ export function LoginPage() {
 
   return (
     <div className="relative flex min-h-screen w-full items-center overflow-hidden bg-[#F6F5FB] md:bg-[#FF7B1D]">
-      {/* Desktop OrangeHRM Curved White Wave Blob (exact path from OrangeHRM blob.svg) */}
+      {/* Desktop Curved White Wave Backdrop */}
       <svg
         viewBox="0 0 560 400"
         preserveAspectRatio="none"
@@ -72,10 +72,10 @@ export function LoginPage() {
         className="pointer-events-none absolute -bottom-28 -left-24 h-72 w-72 rounded-full bg-[#FF7B1D]/90 md:hidden"
       />
 
-      {/* Left Login Container (matches .orangehrm-login-container) */}
+      {/* Left Login Container */}
       <div className="relative z-10 flex w-full justify-center px-5 py-8 md:w-[78%] md:px-12 lg:px-20">
         <div className="w-full max-w-[460px]">
-          {/* Top Floating White Branding Card (.orangehrm-login-branding) */}
+          {/* Top Floating White Branding Card */}
           <div className="mx-auto mb-6 flex justify-center rounded-2xl bg-white px-8 py-4 shadow-[0_16px_35px_0_rgba(0,0,0,0.08)]">
             <EasyHrmLogo variant="banner" />
           </div>
@@ -105,7 +105,7 @@ export function LoginPage() {
                   placeholder="Email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="oxd-input"
+                  className="hrm-input"
                 />
               </div>
 
@@ -120,7 +120,7 @@ export function LoginPage() {
                   placeholder="Password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="oxd-input"
+                  className="hrm-input"
                 />
               </div>
 
@@ -128,14 +128,14 @@ export function LoginPage() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="oxd-btn-main w-full py-3 text-[14px]"
+                  className="hrm-btn-main w-full py-3 text-[14px]"
                 >
                   {submitting ? "Signing in..." : "Login"}
                 </button>
               </div>
             </form>
 
-            {/* 1-Click Seeded Demo Personas (OXD Demo Sheet Style) */}
+            {/* 1-Click Seeded Demo Personas */}
             {demoPersonas.length > 0 && (
               <div className="mt-6 rounded-2xl bg-[#F6F5FB] p-4 ring-1 ring-[#E8EAEF]">
                 <div className="flex items-center justify-between">
@@ -179,7 +179,7 @@ export function LoginPage() {
         </div>
       </div>
 
-      {/* Right Circular Emblem Badge on Orange Backdrop (.orangehrm-login-logo) */}
+      {/* Right Circular Emblem Badge */}
       <div className="pointer-events-none absolute right-[8%] z-10 hidden rounded-full bg-[#FFFDFB] p-8 shadow-2xl xl:right-[11%] md:flex">
         <EasyHrmLogo variant="emblem" />
       </div>
