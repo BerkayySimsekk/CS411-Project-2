@@ -12,7 +12,7 @@ import { HrCopilotPage } from "./pages/HrCopilotPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { WorkflowsPage } from "./pages/WorkflowsPage";
 
-const WORKFLOW_ROLES: Role[] = ["MANAGER"];
+const WORKFLOW_ROLES: Role[] = ["MANAGER", "HR_ADMIN"];
 
 export const aiAutomationModule: ModuleManifest = {
   id: "ai-automation",

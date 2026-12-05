@@ -10,6 +10,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH.as_posix()}"
 from fastapi.testclient import TestClient  # noqa: E402
 import pytest  # noqa: E402
 
+from app.core.database import engine  # noqa: E402
 from app.main import app  # noqa: E402
 from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
 
@@ -18,6 +19,7 @@ from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
 def _prepare_seeded_db():
     seed_database(reset=True)
     yield
+    engine.dispose()
     if _TEST_DB_PATH.exists():
         try:
             _TEST_DB_PATH.unlink()

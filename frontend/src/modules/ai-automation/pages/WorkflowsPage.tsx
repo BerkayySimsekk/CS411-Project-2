@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../../../core/api/client";
+import { useAuth } from "../../../core/auth/AuthContext";
+import { OnboardingWorkflows } from "./OnboardingWorkflows";
 
 interface LeaveTask {
   id: number;
@@ -16,6 +18,13 @@ type Decision = "APPROVED" | "REJECTED";
 const workflowsKey = ["ai-automation", "workflows"];
 
 export function WorkflowsPage() {
+  const { user } = useAuth();
+  return user?.role === "HR_ADMIN"
+    ? <OnboardingWorkflows key={user.id} userId={user.id} />
+    : <LeaveWorkflows />;
+}
+
+function LeaveWorkflows() {
   const queryClient = useQueryClient();
   const tasks = useQuery({
     queryKey: workflowsKey,

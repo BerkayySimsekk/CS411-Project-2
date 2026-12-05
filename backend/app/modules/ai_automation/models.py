@@ -65,6 +65,21 @@ class WorkflowRequest(Base):
     )
 
 
+class OnboardingReview(Base):
+    __tablename__ = "onboarding_reviews"
+
+    candidate_id: Mapped[int] = mapped_column(
+        ForeignKey("candidates.id"), primary_key=True
+    )
+    workflow_request_id: Mapped[int] = mapped_column(
+        ForeignKey("workflow_requests.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    assignee_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee_documents.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class LeaveDecisionNotification(Base):
     __tablename__ = "leave_decision_notifications"
     __table_args__ = (

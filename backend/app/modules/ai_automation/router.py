@@ -2,16 +2,24 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.enums import Role
+from app.core.enums import Role, WorkflowStatus
 from app.core.security import get_current_user, require_roles
 from app.modules.ai_automation.notification_service import list_notifications, mark_notification_read
 from app.modules.ai_automation.ollama_client import OllamaError
+from app.modules.ai_automation.onboarding_service import (
+    complete_onboarding_review,
+    link_onboarding_document,
+    list_onboarding_reviews,
+    register_onboarding_event_subscriber,
+)
 from app.modules.ai_automation.schemas import (
     CopilotChatIn,
     CopilotChatOut,
     LeaveWorkflowTaskOut,
     ModuleStarterSummaryOut,
     NotificationOut,
+    OnboardingDocumentLink,
+    OnboardingReviewOut,
 )
 from app.modules.ai_automation.service import chat_with_copilot, get_ai_automation_starter_summary
 from app.modules.ai_automation.workflow_service import decide_leave_task, list_pending_leave_tasks
@@ -22,6 +30,7 @@ router = APIRouter(
     prefix="/ai",
     tags=["Module 4: AI & Process Automation (Person 4)"],
 )
+register_onboarding_event_subscriber()
 
 
 @router.get("/starter-summary", response_model=ModuleStarterSummaryOut)
@@ -80,6 +89,35 @@ def read_notification(
     current_user: User = Depends(get_current_user),
 ):
     return mark_notification_read(db, notification_id, current_user)
+
+
+@router.get("/workflows/onboarding", response_model=list[OnboardingReviewOut])
+def read_onboarding_reviews(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+) -> list[OnboardingReviewOut]:
+    return list_onboarding_reviews(db, current_user)
+
+
+@router.patch("/workflows/onboarding/{workflow_id}/document", response_model=OnboardingDocumentLink)
+def patch_onboarding_document(
+    workflow_id: int,
+    body: OnboardingDocumentLink,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+) -> OnboardingDocumentLink:
+    link_onboarding_document(db, workflow_id, body.document_id, current_user)
+    return body
+
+
+@router.post("/workflows/onboarding/{workflow_id}/complete")
+def post_onboarding_completion(
+    workflow_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+) -> dict[str, WorkflowStatus]:
+    complete_onboarding_review(db, workflow_id, current_user)
+    return {"status": WorkflowStatus.APPROVED}
 
 
 # TODO (Person 4): Add routes for policies, recommendations, surveys, and recognitions.

@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, PositiveInt, StringConstraints
 
 from app.modules.core_hr.schemas import (
     ModuleStarterSummaryOut,
@@ -54,3 +54,25 @@ class NotificationOut(BaseModel):
     message: str
     created_at: datetime
     read_at: datetime | None
+
+
+class OnboardingDocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    file_name: str
+    category: str
+
+
+class OnboardingReviewOut(BaseModel):
+    id: int
+    employee_id: int
+    employee_name: str
+    status: str
+    document_id: int | None
+    documents: list[OnboardingDocumentOut]
+
+
+class OnboardingDocumentLink(BaseModel):
+    document_id: PositiveInt

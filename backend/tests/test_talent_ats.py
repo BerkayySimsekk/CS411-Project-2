@@ -8,9 +8,15 @@ _TEST_DB = Path(tempfile.gettempdir()) / "hrm_test_talent_ats.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB.as_posix()}"
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
+from app.core.database import SessionLocal  # noqa: E402
 from app.core.events import event_bus  # noqa: E402
 from app.main import app  # noqa: E402
+from app.modules.ai_automation import ollama_client  # noqa: E402
+from app.modules.ai_automation.models import WorkflowRequest  # noqa: E402
+from app.modules.auth.models import User  # noqa: E402
+from app.modules.core_hr.models import EmployeeDocument  # noqa: E402
 from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
 
 import pytest  # noqa: E402
@@ -71,7 +77,11 @@ def test_manager_sees_only_own_department_requisitions():
     assert create_res.status_code == 403
 
 
-def test_pipeline_match_score_scorecard_and_hire():
+def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
+    def unavailable(*args, **kwargs):
+        pytest.fail("Onboarding must never call Ollama.")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", unavailable)
     admin_headers, marcus = _login("marcus.vance@enterprise-hrm.local")
     manager_headers, sarah = _login("sarah.chen@enterprise-hrm.local")
     seed_reqs = client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"]
@@ -228,6 +238,78 @@ def test_pipeline_match_score_scorecard_and_hire():
     assert len(hired_events) == before + 1
     assert hired_events[-1].payload["employee_id"] == body["employee_id"]
     assert marcus["role"] == "HR_ADMIN"
+
+    reviews_url = "/api/v1/ai/workflows/onboarding"
+    reviews = client.get(reviews_url, headers=admin_headers)
+    assert reviews.status_code == 200
+    task, = [item for item in reviews.json() if item["employee_id"] == body["employee_id"]]
+    assert task["status"] == "PENDING"
+    assert task["document_id"] is None
+    assert task["documents"] == []
+    task_url = f"{reviews_url}/{task['id']}"
+
+    with SessionLocal.begin() as db:
+        event_bus.publish("candidate.hired", hired_events[-1].payload, db=db)
+        event_bus.publish("candidate.hired", hired_events[-1].payload, db=db)
+        hiring_admin = db.get(User, marcus["id"])
+        db.add(
+            User(
+                email="other-hr@enterprise-hrm.local",
+                password_hash=hiring_admin.password_hash,
+                role="HR_ADMIN",
+            )
+        )
+        unrelated_document_id = db.scalar(
+            select(EmployeeDocument.id).where(EmployeeDocument.category == "CONTRACT")
+        )
+        task_ids = db.scalars(
+            select(WorkflowRequest.id).where(
+                WorkflowRequest.request_type == "ONBOARDING_DOCUMENT_REVIEW",
+                WorkflowRequest.requester_employee_id == body["employee_id"],
+            )
+        ).all()
+        assert task_ids == [task["id"]]
+        assert unrelated_document_id is not None
+
+    other_hr_headers, _ = _login("other-hr@enterprise-hrm.local")
+    assert client.get(reviews_url, headers=other_hr_headers).json() == []
+    assert client.get(reviews_url, headers=manager_headers).status_code == 403
+    assert client.post(f"{task_url}/complete", headers=other_hr_headers).status_code == 404
+    assert client.post(f"{task_url}/complete", headers=manager_headers).status_code == 403
+    assert client.post(f"{task_url}/complete", headers=admin_headers).status_code == 409
+    wrong_document = client.patch(
+        f"{task_url}/document", headers=admin_headers, json={"document_id": unrelated_document_id}
+    )
+    assert wrong_document.status_code == 404
+
+    uploaded = client.post(
+        f"/api/v1/core-hr/employees/{body['employee_id']}/documents",
+        headers=admin_headers,
+        data={"title": "Onboarding contract", "category": "CONTRACT", "is_confidential": "true"},
+        files={"file": ("contract.txt", b"Demo onboarding contract", "text/plain")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    document_id = uploaded.json()["id"]
+    forbidden = client.patch(
+        f"{task_url}/document", headers=other_hr_headers, json={"document_id": document_id}
+    )
+    assert forbidden.status_code == 404
+    linked = client.patch(f"{task_url}/document", headers=admin_headers, json={"document_id": document_id})
+    assert linked.status_code == 200, linked.text
+    pending = next(item for item in client.get(reviews_url, headers=admin_headers).json() if item["id"] == task["id"])
+    assert pending["status"] == "PENDING"
+    assert pending["document_id"] == document_id
+    assert [item["id"] for item in pending["documents"]] == [document_id]
+    download_url = f"/api/v1/core-hr/documents/{document_id}/download"
+    assert client.get(download_url, headers=admin_headers).content == b"Demo onboarding contract"
+    assert client.get(download_url, headers=manager_headers).status_code == 403
+    completed = client.post(f"{task_url}/complete", headers=admin_headers)
+    assert completed.status_code == 200, completed.text
+    assert completed.json() == {"status": "APPROVED"}
+    reviewed = next(item for item in client.get(reviews_url, headers=admin_headers).json() if item["id"] == task["id"])
+    assert reviewed["status"] == "APPROVED"
+    assert reviewed["document_id"] == document_id
+    assert client.post(f"{task_url}/complete", headers=admin_headers).status_code == 409
 
 
 def test_cv_upload_skill_ticks_and_position_info():
