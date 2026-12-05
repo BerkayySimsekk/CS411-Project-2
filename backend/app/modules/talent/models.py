@@ -4,17 +4,18 @@ Module 2 (Person 2): Talent Acquisition & Development — Anchor Models.
 TEAM CONTRACT:
 - Anchor columns below (`Skill`, `PositionSkill`, `EmployeeSkill`, `JobRequisition`,
   `Candidate`, `PerformanceReview`) are queried read-only by Module 3 & Module 4.
-- TODO (Person 2 - Stage 1): Add domain sub-tables here as you build features 2.2.1–2.2.5:
-    * InterviewScorecard (2.2.1)
+- 2.2.1 adds InterviewScorecard and candidates.hired_employee_id.
+  Anchor column names stay stable for Module 3 and Module 4.
+- TODO (Person 2): Add domain sub-tables for 2.2.2–2.2.5:
     * OnboardingChecklist & OnboardingTask (2.2.2)
     * GoalOKR & Feedback360 (2.2.3)
     * TrainingCourse & CourseEnrollment (2.2.4)
     * CareerPath & SuccessionPlan (2.2.5)
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -92,6 +93,14 @@ class Candidate(Base):
     resume_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     applied_date: Mapped[date] = mapped_column(Date, nullable=False)
     hired_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    hired_employee_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=True, index=True
+    )
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    cv_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cv_storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    cv_mime: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    score_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class PerformanceReview(Base):
@@ -109,3 +118,24 @@ class PerformanceReview(Base):
     potential_score: Mapped[float] = mapped_column(Float, nullable=False)  # 1.0..5.0
     okr_completion_pct: Mapped[float] = mapped_column(Float, default=80.0, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class InterviewScorecard(Base):
+    """Interviewer notes captured while a candidate is in INTERVIEW or OFFER."""
+
+    __tablename__ = "interview_scorecards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    candidate_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("candidates.id"), nullable=False, index=True
+    )
+    interviewer_employee_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=False, index=True
+    )
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

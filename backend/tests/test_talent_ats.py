@@ -1,0 +1,302 @@
+"""Module 2 feature 2.2.1 — applicant tracking authorization, pipeline, and hire."""
+
+import os
+from pathlib import Path
+import tempfile
+
+_TEST_DB = Path(tempfile.gettempdir()) / "hrm_test_talent_ats.db"
+os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB.as_posix()}"
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.events import event_bus  # noqa: E402
+from app.main import app  # noqa: E402
+from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _prepare_seeded_db():
+    seed_database(reset=True)
+    yield
+
+
+client = TestClient(app)
+
+
+def _login(email: str) -> tuple[dict[str, str], dict]:
+    res = client.post("/api/v1/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    return {"Authorization": f"Bearer {body['access_token']}"}, body["user"]
+
+
+def test_employee_cannot_open_applicant_tracking():
+    headers, _user = _login("alex.rivera@enterprise-hrm.local")
+    res = client.get("/api/v1/talent/requisitions", headers=headers)
+    assert res.status_code == 403
+
+
+def test_manager_sees_only_own_department_requisitions():
+    manager_headers, _sarah = _login("sarah.chen@enterprise-hrm.local")
+    admin_headers, _marcus = _login("marcus.vance@enterprise-hrm.local")
+
+    admin_codes = {
+        item["req_code"] for item in client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"]
+    }
+    manager_res = client.get("/api/v1/talent/requisitions", headers=manager_headers)
+    assert manager_res.status_code == 200
+    manager_items = manager_res.json()["items"]
+    manager_codes = {item["req_code"] for item in manager_items}
+    assert "REQ-2026-01" in manager_codes
+    assert "REQ-2026-05" in admin_codes
+    assert "REQ-2026-05" not in manager_codes
+    assert {item["department_name"] for item in manager_items} == {"Engineering"}
+
+    hr_req = next(item for item in client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"] if item["req_code"] == "REQ-2026-05")
+    hidden = client.get(f"/api/v1/talent/requisitions/{hr_req['id']}/candidates", headers=manager_headers)
+    assert hidden.status_code == 403
+
+    create_res = client.post(
+        "/api/v1/talent/requisitions",
+        headers=manager_headers,
+        json={
+            "title": "Manager should not open this",
+            "department_id": manager_items[0]["department_id"],
+            "position_id": manager_items[0]["position_id"],
+            "openings": 1,
+        },
+    )
+    assert create_res.status_code == 403
+
+
+def test_pipeline_match_score_scorecard_and_hire():
+    admin_headers, marcus = _login("marcus.vance@enterprise-hrm.local")
+    manager_headers, sarah = _login("sarah.chen@enterprise-hrm.local")
+    seed_reqs = client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"]
+    eng = next(item for item in seed_reqs if item["req_code"] == "REQ-2026-01")
+
+    created = client.post(
+        "/api/v1/talent/requisitions",
+        headers=admin_headers,
+        json={
+            "title": "Platform Engineer",
+            "department_id": eng["department_id"],
+            "position_id": eng["position_id"],
+            "openings": 1,
+        },
+    )
+    assert created.status_code == 201, created.text
+    requisition = created.json()
+    assert requisition["status"] == "OPEN"
+    assert requisition["req_code"].startswith("REQ-")
+
+    held = client.patch(
+        f"/api/v1/talent/requisitions/{requisition['id']}",
+        headers=admin_headers,
+        json={"status": "ON_HOLD"},
+    )
+    assert held.status_code == 200
+    blocked = client.post(
+        "/api/v1/talent/candidates",
+        headers=admin_headers,
+        json={
+            "requisition_id": requisition["id"],
+            "full_name": "Nora Collins",
+            "email": "nora.collins@talent-pool.example",
+            "resume_summary": "Python, TypeScript & React, and delivery.",
+        },
+    )
+    assert blocked.status_code == 400
+    client.patch(
+        f"/api/v1/talent/requisitions/{requisition['id']}",
+        headers=admin_headers,
+        json={"status": "OPEN"},
+    )
+
+    added = client.post(
+        "/api/v1/talent/candidates",
+        headers=manager_headers,
+        json={
+            "requisition_id": requisition["id"],
+            "full_name": "Nora Collins",
+            "email": "nora.collins@talent-pool.example",
+            "resume_summary": "Python, TypeScript & React, and delivery.",
+        },
+    )
+    assert added.status_code == 201, added.text
+    candidate = added.json()
+    assert candidate["stage"] == "APPLIED"
+    assert candidate["match_score"] == 66.7
+    assert "Python" in candidate["matched_skills"]
+    assert "SQL & Data Modeling" not in candidate["matched_skills"]
+
+    jump = client.patch(
+        f"/api/v1/talent/candidates/{candidate['id']}",
+        headers=manager_headers,
+        json={"stage": "OFFER"},
+    )
+    assert jump.status_code == 400
+
+    early_card = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/scorecards",
+        headers=manager_headers,
+        json={"interviewer_employee_id": sarah["employee_id"], "score": 4, "notes": "Too early"},
+    )
+    assert early_card.status_code == 400
+
+    early_hire = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/hire",
+        headers=admin_headers,
+        json={"first_name": "Nora", "last_name": "Collins", "base_salary": 140000},
+    )
+    assert early_hire.status_code == 400
+
+    for stage in ("SCREENING", "INTERVIEW", "OFFER"):
+        moved = client.patch(
+            f"/api/v1/talent/candidates/{candidate['id']}",
+            headers=manager_headers,
+            json={"stage": stage},
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["stage"] == stage
+
+    card = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/scorecards",
+        headers=manager_headers,
+        json={
+            "interviewer_employee_id": sarah["employee_id"],
+            "score": 5,
+            "notes": "Strong systems design.",
+        },
+    )
+    assert card.status_code == 201, card.text
+    assert card.json()["scorecards"][0]["score"] == 5
+    assert card.json()["scorecards"][0]["interviewer_name"] == "Sarah Chen"
+
+    manager_hire = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/hire",
+        headers=manager_headers,
+        json={"first_name": "Nora", "last_name": "Collins", "base_salary": 140000},
+    )
+    assert manager_hire.status_code == 403
+
+    before = len([evt for evt in event_bus.recent_events if evt.event_name == "candidate.hired"])
+    hired = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/hire",
+        headers=admin_headers,
+        json={
+            "first_name": "Nora",
+            "last_name": "Collins",
+            "base_salary": 140000,
+            "work_arrangement": "HYBRID",
+            "manager_id": sarah["employee_id"],
+        },
+    )
+    assert hired.status_code == 200, hired.text
+    body = hired.json()
+    assert body["already_hired"] is False
+    assert body["candidate"]["stage"] == "HIRED"
+    assert body["candidate"]["hired_employee_id"] == body["employee_id"]
+    assert body["employee_code"].startswith("EMP-")
+
+    profile = client.get(f"/api/v1/core-hr/employees/{body['employee_id']}", headers=admin_headers)
+    assert profile.status_code == 200
+    profile_body = profile.json()
+    assert profile_body["status"] == "ONBOARDING"
+    assert profile_body["base_salary"] == 140000
+    assert profile_body["email"] == "nora.collins@talent-pool.example"
+    assert any(contract["change_type"] == "HIRE" for contract in profile_body.get("job_history", [])) or any(
+        item.get("change_type") == "HIRE" for item in profile_body.get("history", [])
+    )
+
+    closed = client.get(f"/api/v1/talent/requisitions/{requisition['id']}", headers=admin_headers)
+    assert closed.json()["status"] == "CLOSED"
+    assert closed.json()["hired_count"] == 1
+
+    again = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/hire",
+        headers=admin_headers,
+        json={"first_name": "Nora", "last_name": "Collins", "base_salary": 140000},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["already_hired"] is True
+    assert again.json()["employee_id"] == body["employee_id"]
+
+    hired_events = [evt for evt in event_bus.recent_events if evt.event_name == "candidate.hired"]
+    assert len(hired_events) == before + 1
+    assert hired_events[-1].payload["employee_id"] == body["employee_id"]
+    assert marcus["role"] == "HR_ADMIN"
+
+
+def test_cv_upload_skill_ticks_and_position_info():
+    headers, _marcus = _login("marcus.vance@enterprise-hrm.local")
+    employee_headers, _alex = _login("alex.rivera@enterprise-hrm.local")
+    eng = next(
+        item
+        for item in client.get("/api/v1/talent/requisitions", headers=headers).json()["items"]
+        if item["req_code"] == "REQ-2026-01"
+    )
+    detail = client.get(f"/api/v1/talent/requisitions/{eng['id']}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    info = detail.json()
+    assert info["position_level"]
+    assert info["salary_max"] >= info["salary_min"]
+    assert any(skill["name"] == "Python" for skill in info["skills"])
+
+    readable = b"Experienced engineer with Python and TypeScript & React in production services."
+    added = client.post(
+        "/api/v1/talent/candidates/upload",
+        headers=headers,
+        data={
+            "requisition_id": str(eng["id"]),
+            "full_name": "Casey Brooks",
+            "email": "casey.brooks@talent-pool.example",
+            "phone": "555-0100",
+        },
+        files={"cv": ("casey.txt", readable, "text/plain")},
+    )
+    assert added.status_code == 201, added.text
+    candidate = added.json()
+    assert candidate["stage"] == "APPLIED"
+    assert candidate["score_source"] == "FILE"
+    assert candidate["phone"] == "555-0100"
+    assert candidate["match_score"] == 66.7
+    assert "Python" in candidate["matched_skills"]
+
+    downloaded = client.get(f"/api/v1/talent/candidates/{candidate['id']}/cv", headers=headers)
+    assert downloaded.status_code == 200
+    assert b"Python" in downloaded.content
+    assert client.get(f"/api/v1/talent/candidates/{candidate['id']}/cv", headers=employee_headers).status_code == 403
+
+    short = client.post(
+        "/api/v1/talent/candidates/upload",
+        headers=headers,
+        data={
+            "requisition_id": str(eng["id"]),
+            "full_name": "Riley Quinn",
+            "email": "riley.quinn@talent-pool.example",
+        },
+        files={"cv": ("riley.txt", b"scan", "text/plain")},
+    )
+    assert short.status_code == 201, short.text
+    manual = short.json()
+    assert manual["score_source"] == "MANUAL"
+    assert manual["match_score"] == 0.0
+
+    ticked = client.put(
+        f"/api/v1/talent/candidates/{manual['id']}/skill-ticks",
+        headers=headers,
+        json={"skill_names": ["Python"]},
+    )
+    assert ticked.status_code == 200, ticked.text
+    assert ticked.json()["match_score"] == 33.3
+    assert ticked.json()["matched_skills"] == ["Python"]
+
+    blocked = client.put(
+        f"/api/v1/talent/candidates/{candidate['id']}/skill-ticks",
+        headers=headers,
+        json={"skill_names": ["Python"]},
+    )
+    assert blocked.status_code == 400
