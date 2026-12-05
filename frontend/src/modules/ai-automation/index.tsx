@@ -5,9 +5,14 @@
  * AI Decision Support Queue, Pulse Surveys & Sentiment) to `navItems` and `routes` below.
  */
 
-import { Bot } from "lucide-react";
-import { ALL_ROLES, type ModuleManifest } from "../../core/types";
+import { Bell, Bot, ListChecks, MessageSquare } from "lucide-react";
+import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
 import { AiAutomationStarterPage } from "./pages/AiAutomationStarterPage";
+import { HrCopilotPage } from "./pages/HrCopilotPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
+import { WorkflowsPage } from "./pages/WorkflowsPage";
+
+const WORKFLOW_ROLES: Role[] = ["MANAGER"];
 
 export const aiAutomationModule: ModuleManifest = {
   id: "ai-automation",
@@ -27,11 +32,44 @@ export const aiAutomationModule: ModuleManifest = {
       icon: Bot,
       allowedRoles: ALL_ROLES,
     },
+    {
+      label: "HR Copilot",
+      path: "/ai/copilot",
+      icon: MessageSquare,
+      allowedRoles: ALL_ROLES,
+    },
+    {
+      label: "Workflows",
+      path: "/ai/workflows",
+      icon: ListChecks,
+      allowedRoles: WORKFLOW_ROLES,
+    },
+    {
+      label: "Notifications",
+      path: "/ai/notifications",
+      icon: Bell,
+      allowedRoles: ALL_ROLES,
+    },
   ],
   routes: [
     {
       path: "/ai",
       element: <AiAutomationStarterPage />,
+      allowedRoles: ALL_ROLES,
+    },
+    {
+      path: "/ai/copilot",
+      element: <HrCopilotPage />,
+      allowedRoles: ALL_ROLES,
+    },
+    {
+      path: "/ai/workflows",
+      element: <WorkflowsPage />,
+      allowedRoles: WORKFLOW_ROLES,
+    },
+    {
+      path: "/ai/notifications",
+      element: <NotificationsPage />,
       allowedRoles: ALL_ROLES,
     },
   ],
