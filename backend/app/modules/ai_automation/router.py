@@ -1,14 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.enums import Role, WorkflowStatus
 from app.core.security import get_current_user, require_roles
 from app.modules.ai_automation.engagement_router import router as engagement_router
+from app.modules.ai_automation.decision_router import router as decision_router
+from app.modules.ai_automation.models import TrainingRecommendation
 from app.modules.ai_automation.notification_service import list_notifications, mark_notification_read
 from app.modules.ai_automation.ollama_client import OllamaError
 from app.modules.ai_automation.onboarding_service import (
     complete_onboarding_review,
+    get_onboarding_preview,
     link_onboarding_document,
     list_onboarding_reviews,
     register_onboarding_event_subscriber,
@@ -27,7 +30,7 @@ from app.modules.ai_automation.schemas import (
 )
 from app.modules.ai_automation.service import chat_with_copilot, get_ai_automation_starter_summary
 from app.modules.ai_automation.training_recommendation_service import (
-    decide_training_recommendation,
+    decide_recommendation,
     generate_training_recommendations,
     list_training_recommendations,
 )
@@ -40,6 +43,7 @@ router = APIRouter(
     tags=["Module 4: AI & Process Automation (Person 4)"],
 )
 router.include_router(engagement_router)
+router.include_router(decision_router)
 register_onboarding_event_subscriber()
 
 
@@ -130,6 +134,17 @@ def post_onboarding_completion(
     return {"status": WorkflowStatus.APPROVED}
 
 
+@router.get("/workflows/onboarding/{workflow_id}/preview")
+def read_onboarding_preview(
+    workflow_id: int,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+) -> dict[str, str | None]:
+    response.headers["Cache-Control"] = "no-store"
+    return get_onboarding_preview(db, workflow_id, current_user)
+
+
 @router.get("/training-recommendations/employees/{employee_id}", response_model=list[TrainingRecommendationOut])
 def read_training_recommendations(
     employee_id: int,
@@ -161,7 +176,7 @@ def post_training_decision(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(Role.HR_ADMIN)),
 ):
-    return decide_training_recommendation(db, recommendation_id, body, current_user)
+    return decide_recommendation(db, recommendation_id, body, current_user, TrainingRecommendation)
 
 
 # TODO (Person 4): Add policy management routes.

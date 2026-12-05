@@ -98,6 +98,13 @@ function ReviewCard({
     mutationFn: (document: ReviewDocument) =>
       coreHrApi.downloadDocument(document.id, document.file_name),
   });
+  const preview = useQuery({
+    queryKey: ["ai-automation", "onboarding-preview", task.id, task.document_id],
+    queryFn: ({ signal }) => apiFetch<{ text: string | null; message: string | null }>(
+      `${endpoint}/${task.id}/preview`, { signal }
+    ),
+    enabled: false,
+  });
 
   return (
     <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
@@ -113,6 +120,10 @@ function ReviewCard({
       {attached && (
         <div className="flex flex-wrap items-center gap-3 text-sm text-slate-700">
           <span>{attached.title}</span>
+          <button type="button" className={buttonClass} disabled={preview.isFetching}
+            onClick={() => void preview.refetch()}>
+            {preview.isFetching ? "Preparing preview…" : "Preview text"}
+          </button>
           <button
             type="button"
             className={buttonClass}
@@ -124,6 +135,13 @@ function ReviewCard({
         </div>
       )}
       {download.isError && <p role="alert" className="text-sm text-red-700">{download.error.message}</p>}
+      {preview.isError && <p role="alert" className="text-sm text-red-700">{preview.error.message}</p>}
+      {preview.data?.message && <p role="status" className="text-sm text-slate-600">{preview.data.message}</p>}
+      {preview.data?.text && (
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+          {preview.data.text}
+        </pre>
+      )}
       {!completed && (
         <div className="space-y-3">
           {task.documents.length ? (

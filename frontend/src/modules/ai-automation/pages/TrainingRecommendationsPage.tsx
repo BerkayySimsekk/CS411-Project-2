@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../../../core/api/client";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { coreHrApi } from "../../core-hr/api";
+import { ReviewActions } from "./ReviewActions";
 
 type Decision = "ACCEPTED" | "REJECTED";
 
@@ -134,16 +135,7 @@ function EmployeeRecommendations({ employeeId, userId }: { employeeId: number; u
             </ul>
           </div>
           {recommendation.status === "PENDING" && (
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={actionClass} disabled={busy}
-                onClick={() => decision.mutate({ id: recommendation.id, value: "ACCEPTED" })}>
-                Accept
-              </button>
-              <button type="button" className={actionClass} disabled={busy}
-                onClick={() => decision.mutate({ id: recommendation.id, value: "REJECTED" })}>
-                Reject
-              </button>
-            </div>
+            <ReviewActions disabled={busy} onDecide={(value) => decision.mutate({ id: recommendation.id, value })} />
           )}
         </article>
       ))}

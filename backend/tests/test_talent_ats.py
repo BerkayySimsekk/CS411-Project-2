@@ -1,5 +1,6 @@
 """Module 2 feature 2.2.1 — applicant tracking authorization, pipeline, and hire."""
 
+import base64
 import os
 from pathlib import Path
 import tempfile
@@ -277,10 +278,24 @@ def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
     assert client.post(f"{task_url}/complete", headers=other_hr_headers).status_code == 404
     assert client.post(f"{task_url}/complete", headers=manager_headers).status_code == 403
     assert client.post(f"{task_url}/complete", headers=admin_headers).status_code == 409
+    assert client.get(f"{task_url}/preview", headers=admin_headers).json()["text"] is None
+    assert client.get(f"{task_url}/preview", headers=other_hr_headers).status_code == 404
+    assert client.get(f"{task_url}/preview", headers=manager_headers).status_code == 403
     wrong_document = client.patch(
         f"{task_url}/document", headers=admin_headers, json={"document_id": unrelated_document_id}
     )
     assert wrong_document.status_code == 404
+    upload_url = f"/api/v1/core-hr/employees/{body['employee_id']}/documents"
+    invalid_pdf = client.post(
+        upload_url, headers=admin_headers, data={"title": "Invalid PDF", "category": "CONTRACT"},
+        files={"file": ("contract.pdf", b"Not a PDF", "application/pdf")},
+    )
+    assert invalid_pdf.status_code == 400
+    oversized = client.post(
+        upload_url, headers=admin_headers, data={"title": "Large document", "category": "CONTRACT"},
+        files={"file": ("contract.txt", b"a" * (5 * 1024 * 1024 + 1), "text/plain")},
+    )
+    assert oversized.status_code == 413
 
     uploaded = client.post(
         f"/api/v1/core-hr/employees/{body['employee_id']}/documents",
@@ -303,12 +318,25 @@ def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
     download_url = f"/api/v1/core-hr/documents/{document_id}/download"
     assert client.get(download_url, headers=admin_headers).content == b"Demo onboarding contract"
     assert client.get(download_url, headers=manager_headers).status_code == 403
+    assert client.get(f"{task_url}/preview", headers=admin_headers).json()["text"] == "Demo onboarding contract"
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5LsAAAAASUVORK5CYII="
+    )
+    scan = client.post(
+        upload_url, headers=admin_headers, data={"title": "Scanned contract", "category": "CONTRACT"},
+        files={"file": ("contract.png", png, "image/png")},
+    )
+    assert scan.status_code == 201, scan.text
+    scanned_id = scan.json()["id"]
+    assert client.patch(f"{task_url}/document", headers=admin_headers, json={"document_id": scanned_id}).status_code == 200
+    manual = client.get(f"{task_url}/preview", headers=admin_headers).json()
+    assert manual["text"] is None and "manual review" in manual["message"]
     completed = client.post(f"{task_url}/complete", headers=admin_headers)
     assert completed.status_code == 200, completed.text
     assert completed.json() == {"status": "APPROVED"}
     reviewed = next(item for item in client.get(reviews_url, headers=admin_headers).json() if item["id"] == task["id"])
     assert reviewed["status"] == "APPROVED"
-    assert reviewed["document_id"] == document_id
+    assert reviewed["document_id"] == scanned_id
     assert client.post(f"{task_url}/complete", headers=admin_headers).status_code == 409
 
 
