@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import CandidateStage, EmploymentStatus, RequisitionStatus, Role
 from app.core.events import event_bus
+from app.modules.ai_automation.onboarding_service import ensure_onboarding_review
 from app.modules.auth.models import User
 from app.modules.core_hr.access import is_hr_admin, is_manager
 from app.modules.core_hr.hris_service import create_employee
@@ -633,7 +634,9 @@ def add_scorecard(
     return _candidate_out(db, candidate)
 
 
-def _link_existing_hire(db: Session, candidate: Candidate, employee: Employee, requisition: JobRequisition) -> None:
+def _link_existing_hire(
+    db: Session, candidate: Candidate, employee: Employee, requisition: JobRequisition, user: User
+) -> None:
     candidate.stage = CandidateStage.HIRED.value
     candidate.hired_date = candidate.hired_date or employee.hire_date
     candidate.hired_employee_id = employee.id
@@ -641,6 +644,7 @@ def _link_existing_hire(db: Session, candidate: Candidate, employee: Employee, r
     if _hired_count(db, requisition.id) >= requisition.openings:
         requisition.status = RequisitionStatus.CLOSED.value
         requisition.closed_date = requisition.closed_date or date.today()
+    ensure_onboarding_review(db, candidate.id, employee.id, user)
     db.commit()
     event_bus.publish(
         "candidate.hired",
@@ -650,6 +654,7 @@ def _link_existing_hire(db: Session, candidate: Candidate, employee: Employee, r
             "employee_id": employee.id,
             "department_id": requisition.department_id,
             "position_id": requisition.position_id,
+            "hired_by_user_id": user.id,
         },
         db=db,
     )
@@ -720,7 +725,7 @@ def hire_candidate(db: Session, user: User, candidate_id: int, payload: HireRequ
     else:
         employee = existing
 
-    _link_existing_hire(db, candidate, employee, requisition)
+    _link_existing_hire(db, candidate, employee, requisition, user)
     db.refresh(candidate)
     db.refresh(requisition)
     return HireResult(

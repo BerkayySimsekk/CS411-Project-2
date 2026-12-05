@@ -320,7 +320,7 @@ export function PipelinePage() {
     stage,
     count: allCandidates.filter((item) => item.stage === stage).length,
   }));
-  const stageOrder = new Map(PIPELINE_STAGES.map((stage, index) => [stage, index]));
+  const stageOrder = new Map<string, number>(PIPELINE_STAGES.map((stage, index) => [stage, index]));
   const visibleCandidates = allCandidates
     .filter((candidate) => {
       const haystack = `${candidate.full_name} ${candidate.email}`.toLowerCase();

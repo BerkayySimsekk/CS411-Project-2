@@ -9,13 +9,13 @@ TEAM CONTRACT:
 - TODO (Person 2): Add domain sub-tables for 2.2.2–2.2.5:
     * OnboardingChecklist & OnboardingTask (2.2.2)
     * GoalOKR & Feedback360 (2.2.3)
-    * TrainingCourse & CourseEnrollment (2.2.4)
+    * CourseEnrollment (2.2.4)
     * CareerPath & SuccessionPlan (2.2.5)
 """
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -55,6 +55,24 @@ class EmployeeSkill(Base):
     )
     proficiency_level: Mapped[int] = mapped_column(Integer, default=3, nullable=False)  # 1..5
     last_assessed_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+
+class TrainingCourse(Base):
+    __tablename__ = "training_courses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class TrainingCourseSkill(Base):
+    __tablename__ = "training_course_skills"
+
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("training_courses.id", ondelete="CASCADE"), primary_key=True
+    )
+    skill_id: Mapped[int] = mapped_column(ForeignKey("skills.id"), primary_key=True)
 
 
 class JobRequisition(Base):

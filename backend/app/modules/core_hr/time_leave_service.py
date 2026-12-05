@@ -3,12 +3,13 @@
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.enums import EmploymentStatus, LeaveStatus, LeaveType
 from app.core.events import event_bus
 from app.core.workflow_hook import workflow_hook
+from app.modules.ai_automation.notification_service import record_leave_decision_notification
 from app.modules.auth.models import User
 from app.modules.core_hr.access import (
     can_approve_for_employee,
@@ -612,6 +613,20 @@ def submit_leave_request(
     return _leave_to_out(leave, emp, {})
 
 
+def _transition_pending_leave(db: Session, leave: LeaveRequest, decision: str) -> None:
+    # Claim the pending request before changing its balance or workflow.
+    result = db.execute(
+        update(LeaveRequest)
+        .where(LeaveRequest.id == leave.id, LeaveRequest.status == LeaveStatus.PENDING.value)
+        .values(status=decision)
+    )
+    if result.rowcount != 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Leave request is no longer pending.",
+        )
+
+
 def decide_leave_request(
     db: Session,
     leave_id: int,
@@ -642,9 +657,13 @@ def decide_leave_request(
             detail=f"Leave request is already {leave.status} and cannot be decided again.",
         )
 
+    _transition_pending_leave(db, leave, payload.decision)
     if payload.decision == LeaveStatus.APPROVED.value:
+        # Independent approvals for the same employee must use the latest balance.
+        db.refresh(emp, ["annual_leave_balance", "sick_leave_balance"], with_for_update=True)
         if leave.leave_type == LeaveType.ANNUAL.value:
             if leave.days > emp.annual_leave_balance:
+                db.rollback()
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Employee no longer has sufficient annual leave balance.",
@@ -652,13 +671,13 @@ def decide_leave_request(
             emp.annual_leave_balance = round(emp.annual_leave_balance - leave.days, 2)
         elif leave.leave_type == LeaveType.SICK.value:
             if leave.days > emp.sick_leave_balance:
+                db.rollback()
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Employee no longer has sufficient sick leave balance.",
                 )
             emp.sick_leave_balance = round(emp.sick_leave_balance - leave.days, 2)
 
-    leave.status = payload.decision
     leave.reviewed_by_employee_id = current_user.employee_id
     leave.reviewed_at = datetime.now(timezone.utc)
     leave.review_comment = payload.comment
@@ -673,6 +692,7 @@ def decide_leave_request(
         entity_id=leave.id,
         summary=f"{payload.decision} {leave.leave_type} leave ({leave.days:g}d) for {emp.employee_code}.",
     )
+    record_leave_decision_notification(db, leave)
     db.commit()
     db.refresh(leave)
 
@@ -718,6 +738,7 @@ def cancel_leave_request(db: Session, leave_id: int, current_user: User) -> None
         )
 
     # Keep the record (soft-cancel) so the leave history and Module 4 workflow stay traceable.
+    _transition_pending_leave(db, leave, LeaveStatus.CANCELLED.value)
     sync_workflow_request_status(db, leave.workflow_request_id, LeaveStatus.CANCELLED.value)
     emp = db.get(Employee, leave.employee_id)
     emp_code = emp.employee_code if emp else f"employee #{leave.employee_id}"
@@ -731,7 +752,6 @@ def cancel_leave_request(db: Session, leave_id: int, current_user: User) -> None
     )
     wf_id = leave.workflow_request_id
     emp_id = leave.employee_id
-    leave.status = LeaveStatus.CANCELLED.value
     db.commit()
 
     event_bus.publish(

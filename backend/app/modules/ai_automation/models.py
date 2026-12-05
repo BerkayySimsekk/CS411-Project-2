@@ -7,14 +7,12 @@ TEAM CONTRACT:
 - TODO (Person 4 - Stage 1): Extend & add domain sub-tables as you build features 4.2.1–4.2.4:
     * ChatSession & ChatMessage (4.2.1 HR Copilot)
     * WorkflowDefinition, WorkflowStepLog & Notification (4.2.2 Automation Engine)
-    * AIRecommendation (4.2.3 Human-in-the-loop Decision Support with audit rationale)
-    * PulseSurvey & PeerRecognition (4.2.4 Engagement & Lexicon Sentiment)
 """
 
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -65,10 +63,83 @@ class WorkflowRequest(Base):
     )
 
 
+class TrainingRecommendation(Base):
+    __tablename__ = "training_recommendations"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "course_id", name="uq_training_recommendation_employee_course"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("training_courses.id"), nullable=False)
+    course_title: Mapped[str] = mapped_column(String(160), nullable=False)
+    skill_gaps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    reviewed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OnboardingReview(Base):
+    __tablename__ = "onboarding_reviews"
+
+    candidate_id: Mapped[int] = mapped_column(
+        ForeignKey("candidates.id"), primary_key=True
+    )
+    workflow_request_id: Mapped[int] = mapped_column(
+        ForeignKey("workflow_requests.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    assignee_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee_documents.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class LeaveDecisionNotification(Base):
+    __tablename__ = "leave_decision_notifications"
+    __table_args__ = (
+        UniqueConstraint("leave_request_id", name="uq_leave_decision_notifications_leave_request_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recipient_employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    leave_request_id: Mapped[int] = mapped_column(
+        ForeignKey("leave_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    message: Mapped[str] = mapped_column(String(250), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PulseSurvey(Base):
+    __tablename__ = "pulse_surveys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(140), nullable=False)
+    question: Mapped[str] = mapped_column(String(400), nullable=False)
+    published_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
 class PulseSurveyResponse(Base):
     __tablename__ = "pulse_survey_responses"
+    __table_args__ = (
+        UniqueConstraint("survey_id", "employee_id", name="uq_pulse_response_survey_employee"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    survey_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pulse_surveys.id", name="fk_pulse_survey_response_survey"), nullable=True
+    )
     employee_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("employees.id"), nullable=False, index=True
     )
@@ -85,4 +156,18 @@ class PulseSurveyResponse(Base):
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
+    )
+
+
+class PeerRecognition(Base):
+    __tablename__ = "peer_recognitions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sender_employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False)
+    recipient_employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employees.id"), nullable=False, index=True
+    )
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
