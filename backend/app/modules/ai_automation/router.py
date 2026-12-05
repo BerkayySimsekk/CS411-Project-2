@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.enums import Role, WorkflowStatus
 from app.core.security import get_current_user, require_roles
+from app.modules.ai_automation.engagement_router import router as engagement_router
 from app.modules.ai_automation.notification_service import list_notifications, mark_notification_read
 from app.modules.ai_automation.ollama_client import OllamaError
 from app.modules.ai_automation.onboarding_service import (
@@ -38,6 +39,7 @@ router = APIRouter(
     prefix="/ai",
     tags=["Module 4: AI & Process Automation (Person 4)"],
 )
+router.include_router(engagement_router)
 register_onboarding_event_subscriber()
 
 
@@ -162,4 +164,4 @@ def post_training_decision(
     return decide_training_recommendation(db, recommendation_id, body, current_user)
 
 
-# TODO (Person 4): Add routes for policies, surveys, and recognitions.
+# TODO (Person 4): Add policy management routes.

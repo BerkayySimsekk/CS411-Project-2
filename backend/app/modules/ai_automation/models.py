@@ -7,7 +7,6 @@ TEAM CONTRACT:
 - TODO (Person 4 - Stage 1): Extend & add domain sub-tables as you build features 4.2.1–4.2.4:
     * ChatSession & ChatMessage (4.2.1 HR Copilot)
     * WorkflowDefinition, WorkflowStepLog & Notification (4.2.2 Automation Engine)
-    * PulseSurvey & PeerRecognition (4.2.4 Engagement & Lexicon Sentiment)
 """
 
 from datetime import datetime, timezone
@@ -119,10 +118,28 @@ class LeaveDecisionNotification(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class PulseSurvey(Base):
+    __tablename__ = "pulse_surveys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(140), nullable=False)
+    question: Mapped[str] = mapped_column(String(400), nullable=False)
+    published_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
 class PulseSurveyResponse(Base):
     __tablename__ = "pulse_survey_responses"
+    __table_args__ = (
+        UniqueConstraint("survey_id", "employee_id", name="uq_pulse_response_survey_employee"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    survey_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pulse_surveys.id", name="fk_pulse_survey_response_survey"), nullable=True
+    )
     employee_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("employees.id"), nullable=False, index=True
     )
@@ -139,4 +156,18 @@ class PulseSurveyResponse(Base):
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
+    )
+
+
+class PeerRecognition(Base):
+    __tablename__ = "peer_recognitions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sender_employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False)
+    recipient_employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employees.id"), nullable=False, index=True
+    )
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )

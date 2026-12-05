@@ -30,7 +30,7 @@ from app.core.enums import (
 import app.core.model_registry  # noqa: F401
 from app.core.security import hash_password
 from app.core.workflow_hook import workflow_hook
-from app.modules.ai_automation.models import PolicyDocument, PulseSurveyResponse
+from app.modules.ai_automation.models import PolicyDocument, PulseSurvey, PulseSurveyResponse
 from app.modules.analytics.models import SavedScenario
 from app.modules.auth.models import User
 from app.modules.core_hr.models import (
@@ -1045,6 +1045,13 @@ def seed_database(*, reset: bool = False) -> None:
             )
 
         # 10. Seed Pulse Survey Responses (for Module 4 Engagement & Sentiment)
+        pulse = PulseSurvey(
+            title="Q4 2026 Employee Engagement Pulse",
+            question="How would you rate your employee experience this quarter?",
+            published_by_user_id=demo_users[2].id,
+        )
+        db.add(pulse)
+        db.flush()
         survey_samples = [
             (alex, 5, "Great engineering collaboration and remote flexibility this quarter!", SentimentLabel.POSITIVE),
             (sarah, 4, "Strong team velocity, though hiring for open backend roles is urgent.", SentimentLabel.POSITIVE),
@@ -1056,9 +1063,10 @@ def seed_database(*, reset: bool = False) -> None:
         for s_emp, rating, comment, label in survey_samples:
             db.add(
                 PulseSurveyResponse(
+                    survey_id=pulse.id,
                     employee_id=s_emp.id,
                     department_id=s_emp.department_id,
-                    survey_title="Q4 2026 Employee Engagement Pulse",
+                    survey_title=pulse.title,
                     rating=rating,
                     comment=comment,
                     sentiment_label=label.value,
