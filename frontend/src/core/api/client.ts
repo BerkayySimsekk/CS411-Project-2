@@ -28,7 +28,8 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(options.headers ?? {});
-  if (!headers.has("Content-Type") && options.body) {
+  const isForm = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (!isForm && !headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
   }
   if (token) {
