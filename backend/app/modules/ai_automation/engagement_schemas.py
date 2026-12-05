@@ -31,13 +31,25 @@ class SurveyRatingsOut(BaseModel):
     response_count: int
 
 
+Sentiment = Literal["POSITIVE", "NEUTRAL", "NEGATIVE", "MIXED"]
+Themes = Annotated[
+    list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]],
+    Field(max_length=5),
+]
+SummaryText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=700)]
+
+
+class CommentAssessment(BaseModel):
+    sentiment: Sentiment | None = None
+    themes: Themes | None = None
+    summary: SummaryText | Annotated[list[SummaryText], Field(max_length=3)] | None = None
+
+
 class CommentAnalysisOut(BaseModel):
-    sentiment: Literal["POSITIVE", "NEUTRAL", "NEGATIVE", "MIXED"]
-    themes: Annotated[
-        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]],
-        Field(max_length=5),
-    ]
-    summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=700)]
+    comment_count: int
+    sentiment: Sentiment | None
+    themes: Themes
+    summary: str
 
 
 class KudosIn(BaseModel):

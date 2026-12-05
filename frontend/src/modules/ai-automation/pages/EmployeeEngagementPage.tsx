@@ -17,7 +17,8 @@ interface Ratings {
 }
 
 interface Analysis {
-  sentiment: "POSITIVE" | "NEUTRAL" | "NEGATIVE" | "MIXED";
+  comment_count: number;
+  sentiment: "POSITIVE" | "NEUTRAL" | "NEGATIVE" | "MIXED" | null;
   themes: string[];
   summary: string;
 }
@@ -181,12 +182,19 @@ function SurveyReport({ surveyId, userId }: { surveyId: number; userId: number }
         {analysis.isPending ? "Analyzing…" : "Analyze comments"}
       </button>
       {analysis.isError && <p role="alert" className="text-sm text-red-700">{analysis.error.message}</p>}
-      {analysis.isSuccess && !analysis.data && <p className="text-sm text-slate-600">No comments to analyze.</p>}
+      {(totals?.response_count === 0 || (analysis.isSuccess && !analysis.data)) && (
+        <p role="status" className="text-sm text-slate-600">No comments to analyze.</p>
+      )}
       {analysis.data && (
         <div role="status" className="space-y-2 text-sm text-slate-700">
-          <p className="font-semibold capitalize">{analysis.data.sentiment.toLowerCase()} sentiment</p>
+          <p>{analysis.data.comment_count} {analysis.data.comment_count === 1 ? "comment" : "comments"} received</p>
+          <p className="font-semibold">
+            {analysis.data.sentiment ? `${analysis.data.sentiment.toLowerCase()} sentiment` : "Sentiment undetermined"}
+          </p>
           <p>{analysis.data.summary}</p>
-          <ul className="list-inside list-disc">{analysis.data.themes.map((theme, index) => <li key={index}>{theme}</li>)}</ul>
+          {analysis.data.themes.length > 0 && (
+            <ul className="list-inside list-disc">{analysis.data.themes.map((theme, index) => <li key={index}>{theme}</li>)}</ul>
+          )}
         </div>
       )}
     </section>
