@@ -7,7 +7,6 @@ TEAM CONTRACT:
 - TODO (Person 4 - Stage 1): Extend & add domain sub-tables as you build features 4.2.1–4.2.4:
     * ChatSession & ChatMessage (4.2.1 HR Copilot)
     * WorkflowDefinition, WorkflowStepLog & Notification (4.2.2 Automation Engine)
-    * AIRecommendation (4.2.3 Human-in-the-loop Decision Support with audit rationale)
     * PulseSurvey & PeerRecognition (4.2.4 Engagement & Lexicon Sentiment)
 """
 
@@ -63,6 +62,26 @@ class WorkflowRequest(Base):
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+
+class TrainingRecommendation(Base):
+    __tablename__ = "training_recommendations"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "course_id", name="uq_training_recommendation_employee_course"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("training_courses.id"), nullable=False)
+    course_title: Mapped[str] = mapped_column(String(160), nullable=False)
+    skill_gaps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    reviewed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class OnboardingReview(Base):

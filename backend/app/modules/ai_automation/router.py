@@ -20,8 +20,16 @@ from app.modules.ai_automation.schemas import (
     NotificationOut,
     OnboardingDocumentLink,
     OnboardingReviewOut,
+    TrainingDecisionIn,
+    TrainingGenerationOut,
+    TrainingRecommendationOut,
 )
 from app.modules.ai_automation.service import chat_with_copilot, get_ai_automation_starter_summary
+from app.modules.ai_automation.training_recommendation_service import (
+    decide_training_recommendation,
+    generate_training_recommendations,
+    list_training_recommendations,
+)
 from app.modules.ai_automation.workflow_service import decide_leave_task, list_pending_leave_tasks
 from app.modules.auth.models import User
 from app.modules.core_hr.schemas import LeaveDecisionRequest, LeaveRequestOut
@@ -120,4 +128,38 @@ def post_onboarding_completion(
     return {"status": WorkflowStatus.APPROVED}
 
 
-# TODO (Person 4): Add routes for policies, recommendations, surveys, and recognitions.
+@router.get("/training-recommendations/employees/{employee_id}", response_model=list[TrainingRecommendationOut])
+def read_training_recommendations(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+):
+    return list_training_recommendations(db, employee_id)
+
+
+@router.post("/training-recommendations/employees/{employee_id}/generate", response_model=TrainingGenerationOut)
+def post_training_recommendations(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+) -> TrainingGenerationOut:
+    try:
+        return generate_training_recommendations(db, employee_id)
+    except OllamaError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Training explanations are temporarily unavailable. Please try again.",
+        ) from exc
+
+
+@router.post("/training-recommendations/{recommendation_id}/decide", response_model=TrainingRecommendationOut)
+def post_training_decision(
+    recommendation_id: int,
+    body: TrainingDecisionIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.HR_ADMIN)),
+):
+    return decide_training_recommendation(db, recommendation_id, body, current_user)
+
+
+# TODO (Person 4): Add routes for policies, surveys, and recognitions.

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, PositiveInt, StringConstraints
 
@@ -76,3 +76,30 @@ class OnboardingReviewOut(BaseModel):
 
 class OnboardingDocumentLink(BaseModel):
     document_id: PositiveInt
+
+
+class TrainingSkillGap(BaseModel):
+    skill: str
+    current_level: int
+    required_level: int
+
+
+class TrainingRecommendationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    course_title: str
+    skill_gaps: list[TrainingSkillGap]
+    rationale: str
+    status: Literal["PENDING", "ACCEPTED", "REJECTED"]
+    reviewed_by_user_id: int | None
+    reviewed_at: datetime | None
+
+
+class TrainingGenerationOut(BaseModel):
+    recommendations: list[TrainingRecommendationOut]
+    message: str
+
+
+class TrainingDecisionIn(BaseModel):
+    decision: Literal["ACCEPTED", "REJECTED"]

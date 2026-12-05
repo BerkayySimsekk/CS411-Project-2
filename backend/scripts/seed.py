@@ -60,6 +60,8 @@ from app.modules.talent.models import (
     PerformanceReview,
     PositionSkill,
     Skill,
+    TrainingCourse,
+    TrainingCourseSkill,
 )
 
 DEMO_PASSWORD = "Password123!"
@@ -185,6 +187,22 @@ def seed_database(*, reset: bool = False) -> None:
             db.add(s)
             skills[name] = s
         db.flush()
+
+        demo_courses = [
+            ("PY-FOUND", "Applied Python Foundations", ("Python",)),
+            ("WEB-REACT", "TypeScript and React Workshop", ("TypeScript & React",)),
+            ("DATA-SQL", "SQL and Data Modeling Lab", ("SQL & Data Modeling",)),
+            ("LEAD-TEAM", "Practical People Leadership", ("People Leadership", "Stakeholder Communication")),
+            ("HR-COMPLY", "HR Compliance and Payroll Fundamentals", ("HR Compliance & Payroll",)),
+        ]
+        for code, title, skill_names in demo_courses:
+            course = TrainingCourse(code=code, title=title)
+            db.add(course)
+            db.flush()
+            db.add_all(
+                TrainingCourseSkill(course_id=course.id, skill_id=skills[name].id)
+                for name in skill_names
+            )
 
         dept_skill_map = {
             "ENG": ["Python", "TypeScript & React", "SQL & Data Modeling", "System Architecture", "Cloud & DevOps"],

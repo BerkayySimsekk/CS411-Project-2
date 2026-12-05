@@ -5,14 +5,16 @@
  * AI Decision Support Queue, Pulse Surveys & Sentiment) to `navItems` and `routes` below.
  */
 
-import { Bell, Bot, ListChecks, MessageSquare } from "lucide-react";
+import { Bell, Bot, GraduationCap, ListChecks, MessageSquare } from "lucide-react";
 import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
 import { AiAutomationStarterPage } from "./pages/AiAutomationStarterPage";
 import { HrCopilotPage } from "./pages/HrCopilotPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
+import { TrainingRecommendationsPage } from "./pages/TrainingRecommendationsPage";
 import { WorkflowsPage } from "./pages/WorkflowsPage";
 
 const WORKFLOW_ROLES: Role[] = ["MANAGER", "HR_ADMIN"];
+const TRAINING_ROLES: Role[] = ["HR_ADMIN"];
 
 export const aiAutomationModule: ModuleManifest = {
   id: "ai-automation",
@@ -50,6 +52,12 @@ export const aiAutomationModule: ModuleManifest = {
       icon: Bell,
       allowedRoles: ALL_ROLES,
     },
+    {
+      label: "Training Recommendations",
+      path: "/ai/training-recommendations",
+      icon: GraduationCap,
+      allowedRoles: TRAINING_ROLES,
+    },
   ],
   routes: [
     {
@@ -71,6 +79,11 @@ export const aiAutomationModule: ModuleManifest = {
       path: "/ai/notifications",
       element: <NotificationsPage />,
       allowedRoles: ALL_ROLES,
+    },
+    {
+      path: "/ai/training-recommendations",
+      element: <TrainingRecommendationsPage />,
+      allowedRoles: TRAINING_ROLES,
     },
   ],
 };

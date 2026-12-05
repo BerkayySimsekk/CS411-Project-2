@@ -14,7 +14,7 @@ class OllamaError(RuntimeError):
     """Ollama could not return a usable reply."""
 
 
-def generate_reply(messages: list[dict[str, str]]) -> str:
+def generate_reply(messages: list[dict[str, str]], *, json_output: bool = False) -> str:
     base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
     model = os.getenv("OLLAMA_MODEL", "qwen3.5:9b")
 
@@ -24,6 +24,8 @@ def generate_reply(messages: list[dict[str, str]]) -> str:
         "think": False,
         "stream": False,
     }
+    if json_output:
+        payload["format"] = "json"
     started_at = monotonic()
     http_status = None
     try:
