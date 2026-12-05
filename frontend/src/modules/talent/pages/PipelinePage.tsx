@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Search, UserPlus, X } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../../../core/auth/AuthContext";
-import { coreHrApi } from "../../core-hr/api";
 import { downloadCandidateCv, fetchCandidateCv, talentApi } from "../api";
 import { PIPELINE_STAGES, type Candidate, type Requisition } from "../types";
 
@@ -164,10 +163,19 @@ export function PipelinePage() {
     enabled: Number.isFinite(id),
   });
   const managers = useQuery({
-    queryKey: ["core-hr", "employees", "hire-managers"],
-    queryFn: () => coreHrApi.listEmployees({ status: "ACTIVE", limit: 200 }),
-    enabled: isHr,
+    queryKey: ["talent", "hire-managers", id],
+    queryFn: () => talentApi.listHireManagers(id),
+    enabled: isHr && Number.isFinite(id),
   });
+
+  useEffect(() => {
+    const allowed = new Set((managers.data?.items ?? []).map((item) => String(item.id)));
+    setHire((current) =>
+      current.manager_id && !allowed.has(current.manager_id)
+        ? { ...current, manager_id: "" }
+        : current
+    );
+  }, [managers.data]);
 
   const selected = useMemo(
     () => candidates.data?.items.find((item) => item.id === selectedId) ?? null,
@@ -615,6 +623,13 @@ export function PipelinePage() {
             {selected.hired_employee_id && (
               <p className="text-xs font-extrabold text-[#38455D]">
                 Hired as {selected.hired_employee_code || `employee #${selected.hired_employee_id}`}
+                {" · "}
+                <Link
+                  to={`/talent/checklists?employee=${selected.hired_employee_id}`}
+                  className="text-[#FF7B1D]"
+                >
+                  Onboarding checklist
+                </Link>
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -645,11 +660,21 @@ export function PipelinePage() {
                   <option value="REMOTE">Remote</option>
                   <option value="ONSITE">Onsite</option>
                 </select>
-                <select className="hrm-input text-xs" value={hire.manager_id} onChange={(e) => setHire({ ...hire, manager_id: e.target.value })}>
-                  <option value="">No manager</option>
-                  {managers.data?.items.map((emp) => (
+                <select
+                  className="hrm-input text-xs"
+                  value={hire.manager_id}
+                  onChange={(e) => setHire({ ...hire, manager_id: e.target.value })}
+                  aria-label="Department manager"
+                >
+                  <option value="">
+                    {(managers.data?.items.length ?? 0) === 0
+                      ? "No manager in this department"
+                      : "No manager"}
+                  </option>
+                  {(managers.data?.items ?? []).map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.full_name}
+                      {emp.position_title ? ` · ${emp.position_title}` : ""}
                     </option>
                   ))}
                 </select>

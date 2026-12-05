@@ -7,7 +7,17 @@ Local dev databases were created before `hired_employee_id`, so startup adds it.
 from sqlalchemy import inspect, text
 
 from app.core.database import engine
-from app.modules.talent.models import InterviewScorecard
+from app.modules.talent.models import (
+    Feedback360,
+    GoalOKR,
+    InterviewScorecard,
+    OffboardingChecklist,
+    OffboardingTask,
+    OffboardingTaskItem,
+    OnboardingChecklist,
+    OnboardingTask,
+    OnboardingTaskItem,
+)
 
 
 def ensure_talent_ats_schema() -> None:
@@ -35,8 +45,37 @@ def ensure_talent_ats_schema() -> None:
     for name, ddl in additions.items():
         if name not in columns:
             statements.append(ddl)
-    if not statements:
+    if statements:
+        with engine.begin() as conn:
+            for statement in statements:
+                conn.execute(text(statement))
+    if "employees" not in tables:
         return
-    with engine.begin() as conn:
-        for statement in statements:
-            conn.execute(text(statement))
+    for model in (
+        OnboardingChecklist,
+        OnboardingTask,
+        OnboardingTaskItem,
+        OffboardingChecklist,
+        OffboardingTask,
+        OffboardingTaskItem,
+        GoalOKR,
+        Feedback360,
+    ):
+        if model.__tablename__ not in tables:
+            model.__table__.create(bind=engine, checkfirst=True)
+    inspector = inspect(engine)
+    if "goal_okrs" in set(inspector.get_table_names()):
+        goal_cols = {col["name"] for col in inspector.get_columns("goal_okrs")}
+        goal_adds = {
+            "metric_label": "ALTER TABLE goal_okrs ADD COLUMN metric_label VARCHAR(80)",
+            "metric_target": "ALTER TABLE goal_okrs ADD COLUMN metric_target FLOAT",
+            "metric_current": "ALTER TABLE goal_okrs ADD COLUMN metric_current FLOAT",
+            "due_date": "ALTER TABLE goal_okrs ADD COLUMN due_date DATE",
+            "scope": "ALTER TABLE goal_okrs ADD COLUMN scope VARCHAR(16) DEFAULT 'PERSONAL'",
+            "shared_group_id": "ALTER TABLE goal_okrs ADD COLUMN shared_group_id VARCHAR(36)",
+        }
+        goal_statements = [ddl for name, ddl in goal_adds.items() if name not in goal_cols]
+        if goal_statements:
+            with engine.begin() as conn:
+                for statement in goal_statements:
+                    conn.execute(text(statement))

@@ -134,6 +134,17 @@ class HireRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=40)
 
 
+class HireManagerOut(BaseModel):
+    id: int
+    full_name: str
+    position_title: str
+
+
+class HireManagerPage(BaseModel):
+    items: list[HireManagerOut]
+    total: int
+
+
 class HireResult(BaseModel):
     candidate: CandidateOut
     employee_id: int

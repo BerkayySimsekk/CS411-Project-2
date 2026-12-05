@@ -1,12 +1,13 @@
 /**
  * PERSON 2 WORKSPACE — Module 2: Talent Acquisition & Development
  *
- * 2.2.1 ATS pages live here. Later features (onboarding, OKRs, learning, succession)
- * are added to `navItems` and `routes` below.
+ * 2.2.1 ATS, 2.2.2 checklists, and 2.2.3 performance live here.
  */
 
-import { Briefcase, GraduationCap } from "lucide-react";
+import { Briefcase, GraduationCap, ListChecks, Target } from "lucide-react";
 import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
+import { ChecklistsPage } from "./pages/ChecklistsPage";
+import { PerformancePage } from "./pages/PerformancePage";
 import { PipelinePage } from "./pages/PipelinePage";
 import { RequisitionsPage } from "./pages/RequisitionsPage";
 import { TalentStarterPage } from "./pages/TalentStarterPage";
@@ -37,6 +38,18 @@ export const talentModule: ModuleManifest = {
       icon: Briefcase,
       allowedRoles: ATS_ROLES,
     },
+    {
+      label: "Onboarding & Offboarding",
+      path: "/talent/checklists",
+      icon: ListChecks,
+      allowedRoles: ALL_ROLES,
+    },
+    {
+      label: "Performance & Goals",
+      path: "/talent/performance",
+      icon: Target,
+      allowedRoles: ALL_ROLES,
+    },
   ],
   routes: [
     {
@@ -53,6 +66,16 @@ export const talentModule: ModuleManifest = {
       path: "/talent/requisitions/:requisitionId",
       element: <PipelinePage />,
       allowedRoles: ATS_ROLES,
+    },
+    {
+      path: "/talent/checklists",
+      element: <ChecklistsPage />,
+      allowedRoles: ALL_ROLES,
+    },
+    {
+      path: "/talent/performance",
+      element: <PerformancePage />,
+      allowedRoles: ALL_ROLES,
     },
   ],
 };

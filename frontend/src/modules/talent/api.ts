@@ -1,5 +1,21 @@
 import { apiFetch, getStoredToken } from "../../core/api/client";
-import type { Candidate, CandidatePage, HireResult, Requisition, RequisitionPage } from "./types";
+import type {
+  Candidate,
+  CandidatePage,
+  Checklist,
+  ChecklistPage,
+  Feedback360,
+  FeedbackPage,
+  GoalContext,
+  GoalOKR,
+  GoalPage,
+  HireResult,
+  PerformanceEmployee,
+  PerformanceReview,
+  Requisition,
+  RequisitionPage,
+  ReviewPage,
+} from "./types";
 
 function toQuery(params: Record<string, string | number | undefined | null>): string {
   const sp = new URLSearchParams();
@@ -35,6 +51,9 @@ export const talentApi = {
   },
   getRequisition(id: number): Promise<Requisition> {
     return apiFetch<Requisition>(`/talent/requisitions/${id}`);
+  },
+  listHireManagers(requisitionId: number): Promise<{ items: { id: number; full_name: string; position_title: string }[]; total: number }> {
+    return apiFetch(`/talent/requisitions/${requisitionId}/hire-managers`);
   },
   listCandidates(requisitionId: number): Promise<CandidatePage> {
     return apiFetch<CandidatePage>(`/talent/requisitions/${requisitionId}/candidates?limit=200`);
@@ -107,6 +126,126 @@ export const talentApi = {
     }
   ): Promise<HireResult> {
     return apiFetch<HireResult>(`/talent/candidates/${id}/hire`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  listOnboarding(employeeId?: number): Promise<ChecklistPage> {
+    return apiFetch<ChecklistPage>(`/talent/onboarding-checklists${toQuery({ employee_id: employeeId })}`);
+  },
+  listOffboarding(employeeId?: number): Promise<ChecklistPage> {
+    return apiFetch<ChecklistPage>(`/talent/offboarding-checklists${toQuery({ employee_id: employeeId })}`);
+  },
+  completeOnboardingTask(taskId: number): Promise<Checklist> {
+    return apiFetch<Checklist>(`/talent/onboarding-tasks/${taskId}/complete`, { method: "POST" });
+  },
+  completeOffboardingTask(taskId: number): Promise<Checklist> {
+    return apiFetch<Checklist>(`/talent/offboarding-tasks/${taskId}/complete`, { method: "POST" });
+  },
+  completeOnboardingItem(itemId: number): Promise<Checklist> {
+    return apiFetch<Checklist>(`/talent/onboarding-items/${itemId}/complete`, { method: "POST" });
+  },
+  completeOffboardingItem(itemId: number): Promise<Checklist> {
+    return apiFetch<Checklist>(`/talent/offboarding-items/${itemId}/complete`, { method: "POST" });
+  },
+  listPerformanceEmployees(): Promise<{ items: PerformanceEmployee[]; total: number }> {
+    return apiFetch("/talent/performance/employees");
+  },
+  listGoals(period: string, employeeId?: number): Promise<GoalPage> {
+    return apiFetch<GoalPage>(
+      `/talent/performance/goals${toQuery({
+        review_period: period,
+        employee_id: employeeId,
+        limit: 200,
+      })}`
+    );
+  },
+  createGoal(body: {
+    employee_id?: number;
+    audience?: "SELF" | "EMPLOYEE" | "TEAM" | "EVERYONE";
+    review_period: string;
+    title: string;
+    target_text: string;
+    metric_label?: string;
+    metric_target?: number;
+    metric_current?: number;
+    due_date?: string;
+    progress_pct?: number;
+  }): Promise<GoalPage> {
+    return apiFetch<GoalPage>("/talent/performance/goals", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  updateGoal(
+    id: number,
+    body: {
+      title?: string;
+      target_text?: string;
+      metric_label?: string;
+      metric_target?: number;
+      metric_current?: number;
+      due_date?: string;
+      progress_pct?: number;
+      status?: string;
+      overdue_action?: "extend" | "carry_next" | "mark_missed";
+      extend_days?: number;
+    }
+  ): Promise<GoalOKR> {
+    return apiFetch<GoalOKR>(`/talent/performance/goals/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+  getGoalContext(goalId: number): Promise<GoalContext> {
+    return apiFetch<GoalContext>(`/talent/performance/goals/${goalId}/context`);
+  },
+  listReviews(period: string, employeeId?: number): Promise<ReviewPage> {
+    return apiFetch<ReviewPage>(
+      `/talent/performance/reviews${toQuery({
+        review_period: period,
+        employee_id: employeeId,
+        limit: 200,
+      })}`
+    );
+  },
+  createReview(body: {
+    employee_id: number;
+    review_period: string;
+    performance_score: number;
+    potential_score: number;
+    summary?: string;
+  }): Promise<PerformanceReview> {
+    return apiFetch<PerformanceReview>("/talent/performance/reviews", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  updateReview(
+    id: number,
+    body: { performance_score?: number; potential_score?: number; summary?: string }
+  ): Promise<PerformanceReview> {
+    return apiFetch<PerformanceReview>(`/talent/performance/reviews/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+  listFeedback360(period: string, subjectEmployeeId?: number): Promise<FeedbackPage> {
+    return apiFetch<FeedbackPage>(
+      `/talent/performance/feedback-360${toQuery({
+        review_period: period,
+        subject_employee_id: subjectEmployeeId,
+      })}`
+    );
+  },
+  createFeedback360(body: {
+    subject_employee_id: number;
+    review_period: string;
+    relationship: "MANAGER" | "PEER";
+    score: number;
+    comment?: string;
+  }): Promise<Feedback360> {
+    return apiFetch<Feedback360>("/talent/performance/feedback-360", {
       method: "POST",
       body: JSON.stringify(body),
     });

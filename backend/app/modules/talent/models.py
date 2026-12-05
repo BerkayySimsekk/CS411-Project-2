@@ -6,16 +6,16 @@ TEAM CONTRACT:
   `Candidate`, `PerformanceReview`) are queried read-only by Module 3 & Module 4.
 - 2.2.1 adds InterviewScorecard and candidates.hired_employee_id.
   Anchor column names stay stable for Module 3 and Module 4.
-- TODO (Person 2): Add domain sub-tables for 2.2.2–2.2.5:
-    * OnboardingChecklist & OnboardingTask (2.2.2)
-    * GoalOKR & Feedback360 (2.2.3)
+- 2.2.2 adds onboarding and offboarding checklists. Employment status stays in Core HR.
+- 2.2.3 adds GoalOKR and Feedback360. PerformanceReview anchor columns stay stable.
+- TODO (Person 2): Add domain sub-tables for 2.2.4–2.2.5:
     * CourseEnrollment (2.2.4)
     * CareerPath & SuccessionPlan (2.2.5)
 """
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -123,6 +123,9 @@ class Candidate(Base):
 
 class PerformanceReview(Base):
     __tablename__ = "performance_reviews"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "review_period", name="uq_performance_reviews_employee_period"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     employee_id: Mapped[int] = mapped_column(
@@ -136,6 +139,60 @@ class PerformanceReview(Base):
     potential_score: Mapped[float] = mapped_column(Float, nullable=False)  # 1.0..5.0
     okr_completion_pct: Mapped[float] = mapped_column(Float, default=80.0, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class GoalOKR(Base):
+    __tablename__ = "goal_okrs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    employee_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=False, index=True
+    )
+    review_period: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    target_text: Mapped[str] = mapped_column(Text, nullable=False)
+    metric_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    metric_target: Mapped[float | None] = mapped_column(Float, nullable=True)
+    metric_current: Mapped[float | None] = mapped_column(Float, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    scope: Mapped[str] = mapped_column(String(16), default="PERSONAL", nullable=False, index=True)
+    shared_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    progress_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class Feedback360(Base):
+    __tablename__ = "feedback_360"
+    __table_args__ = (
+        UniqueConstraint(
+            "subject_employee_id",
+            "author_employee_id",
+            "review_period",
+            name="uq_feedback_360_subject_author_period",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    subject_employee_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=False, index=True
+    )
+    author_employee_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=False, index=True
+    )
+    review_period: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    relationship: Mapped[str] = mapped_column(String(16), nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
 
 class InterviewScorecard(Base):
@@ -157,3 +214,119 @@ class InterviewScorecard(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+
+class OnboardingChecklist(Base):
+    """Department coordination opened when a candidate is hired. Does not change employment status."""
+
+    __tablename__ = "onboarding_checklists"
+    __table_args__ = (UniqueConstraint("employee_id", name="uq_onboarding_checklists_employee_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    employee_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    workflow_request_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workflow_requests.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class OnboardingTask(Base):
+    __tablename__ = "onboarding_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    checklist_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("onboarding_checklists.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_group: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    assignee_employee_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    completed_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OnboardingTaskItem(Base):
+    """Coordination step under an onboarding task. No documents or employment fields."""
+
+    __tablename__ = "onboarding_task_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    task_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("onboarding_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    completed_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OffboardingChecklist(Base):
+    """Department coordination opened after Core HR starts offboarding."""
+
+    __tablename__ = "offboarding_checklists"
+    __table_args__ = (UniqueConstraint("employee_id", name="uq_offboarding_checklists_employee_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    employee_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    workflow_request_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workflow_requests.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class OffboardingTask(Base):
+    __tablename__ = "offboarding_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    checklist_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("offboarding_checklists.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_group: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    assignee_employee_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("employees.id"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    completed_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OffboardingTaskItem(Base):
+    """Coordination step under an offboarding task. No documents or employment fields."""
+
+    __tablename__ = "offboarding_task_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    task_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("offboarding_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False, index=True)
+    completed_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
