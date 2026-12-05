@@ -1,4 +1,5 @@
 from typing import Any
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -10,9 +11,10 @@ from app.core.workflow_hook import workflow_hook
 from app.modules.ai_automation.models import OnboardingReview, WorkflowRequest
 from app.modules.ai_automation.schemas import OnboardingDocumentOut, OnboardingReviewOut
 from app.modules.auth.models import User
-from app.modules.core_hr.hris_service import get_document_for_download
+from app.modules.core_hr.hris_service import MAX_DOCUMENT_BYTES, get_document_for_download, valid_document_content
 from app.modules.core_hr.models import Employee, EmployeeDocument
 from app.modules.talent.models import Candidate
+from app.modules.talent.cv_text import extract_cv_text
 
 
 REQUEST_TYPE = "ONBOARDING_DOCUMENT_REVIEW"
@@ -157,3 +159,31 @@ def complete_onboarding_review(db: Session, workflow_id: int, current_user: User
     get_document_for_download(db, review.document_id, current_user)
     workflow.status = WorkflowStatus.APPROVED.value
     db.commit()
+
+
+def get_onboarding_preview(db: Session, workflow_id: int, current_user: User) -> dict[str, str | None]:
+    row = db.execute(
+        _assigned_reviews(current_user).where(WorkflowRequest.id == workflow_id)
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Assigned onboarding review not found.")
+    review, workflow, _ = row
+    if review.document_id is None:
+        return {"text": None, "message": "Attach a document before requesting a preview."}
+    document, path = get_document_for_download(db, review.document_id, current_user)
+    if document.employee_id != workflow.requester_employee_id:
+        raise HTTPException(status_code=404, detail="Eligible document for this employee not found.")
+    extension = Path(document.file_name).suffix.lower()
+    if extension in {".txt", ".csv", ".docx", ".pdf"}:
+        try:
+            with path.open("rb") as file:
+                data = file.read(MAX_DOCUMENT_BYTES + 1)
+            if len(data) <= MAX_DOCUMENT_BYTES and valid_document_content(extension, data):
+                source_name = "preview.txt" if extension == ".csv" else document.file_name
+                text = extract_cv_text(source_name, data, max_pdf_pages=3).strip()[:2500]
+                if text:
+                    return {"text": text, "message": None}
+        except Exception:
+            # Document parsers can reject malformed or encrypted files independently of upload validation.
+            pass
+    return {"text": None, "message": "Text preview unavailable. Download the document for manual review."}

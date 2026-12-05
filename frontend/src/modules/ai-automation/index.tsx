@@ -5,7 +5,7 @@
  * AI Decision Support Queue, Pulse Surveys & Sentiment) to `navItems` and `routes` below.
  */
 
-import { Bell, Bot, GraduationCap, ListChecks, MessageSquare, UsersRound } from "lucide-react";
+import { Bell, Bot, ClipboardList, GraduationCap, ListChecks, MessageSquare, UsersRound } from "lucide-react";
 import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
 import { AiAutomationStarterPage } from "./pages/AiAutomationStarterPage";
 import { HrCopilotPage } from "./pages/HrCopilotPage";
@@ -13,9 +13,10 @@ import { EmployeeEngagementPage } from "./pages/EmployeeEngagementPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { TrainingRecommendationsPage } from "./pages/TrainingRecommendationsPage";
 import { WorkflowsPage } from "./pages/WorkflowsPage";
+import { DecisionSupportPage } from "./pages/DecisionSupportPage";
 
 const WORKFLOW_ROLES: Role[] = ["MANAGER", "HR_ADMIN"];
-const TRAINING_ROLES: Role[] = ["HR_ADMIN"];
+const DECISION_ROLES: Role[] = ["HR_ADMIN"];
 
 export const aiAutomationModule: ModuleManifest = {
   id: "ai-automation",
@@ -57,7 +58,13 @@ export const aiAutomationModule: ModuleManifest = {
       label: "Training Recommendations",
       path: "/ai/training-recommendations",
       icon: GraduationCap,
-      allowedRoles: TRAINING_ROLES,
+      allowedRoles: DECISION_ROLES,
+    },
+    {
+      label: "Decision Support",
+      path: "/ai/decision-support",
+      icon: ClipboardList,
+      allowedRoles: DECISION_ROLES,
     },
     {
       label: "Employee Engagement",
@@ -90,7 +97,12 @@ export const aiAutomationModule: ModuleManifest = {
     {
       path: "/ai/training-recommendations",
       element: <TrainingRecommendationsPage />,
-      allowedRoles: TRAINING_ROLES,
+      allowedRoles: DECISION_ROLES,
+    },
+    {
+      path: "/ai/decision-support",
+      element: <DecisionSupportPage />,
+      allowedRoles: DECISION_ROLES,
     },
     {
       path: "/ai/engagement",

@@ -1,9 +1,11 @@
 """1.2.1 Employee Information Management (HRIS) Service Layer."""
 
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 import re
 import uuid
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
@@ -49,6 +51,23 @@ from app.modules.core_hr.schemas import (
 UPLOADS_ROOT = (BACKEND_DIR / "uploads" / "core_hr").resolve()
 MAX_DOCUMENT_BYTES = 5 * 1024 * 1024  # 5 MB
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".csv"}
+DOCUMENT_SIGNATURES = {
+    ".pdf": b"%PDF-",
+    ".png": b"\x89PNG\r\n\x1a\n",
+    ".jpg": b"\xff\xd8\xff",
+    ".jpeg": b"\xff\xd8\xff",
+    ".doc": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+}
+DOCUMENT_MIME_TYPES = {
+    ".pdf": "application/pdf",
+    ".txt": "text/plain",
+    ".csv": "text/csv",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
 ALLOWED_CATEGORIES = {
     "CONTRACT",
     "IDENTIFICATION",
@@ -825,6 +844,27 @@ def _sanitize_filename(filename: str) -> str:
     return cleaned or "document.bin"
 
 
+def valid_document_content(extension: str, data: bytes) -> bool:
+    signature = DOCUMENT_SIGNATURES.get(extension)
+    if signature is not None:
+        return data.startswith(signature)
+    if extension == ".docx":
+        try:
+            with ZipFile(BytesIO(data)) as archive:
+                return (
+                    {"[Content_Types].xml", "word/document.xml"} <= set(archive.namelist())
+                    and sum(file.file_size for file in archive.infolist()) <= 4 * MAX_DOCUMENT_BYTES
+                )
+        except BadZipFile:
+            return False
+    if extension in {".txt", ".csv"}:
+        try:
+            return all(character.isprintable() or character in "\r\n\t" for character in data.decode("utf-8-sig"))
+        except UnicodeDecodeError:
+            return False
+    return False
+
+
 def upload_employee_document(
     db: Session,
     *,
@@ -868,6 +908,8 @@ def upload_employee_document(
             status_code=413,
             detail="File exceeds the maximum allowed size of 5 MB.",
         )
+    if not valid_document_content(ext, raw_bytes):
+        raise HTTPException(status_code=400, detail="Document content does not match its file type.")
 
     UPLOADS_ROOT.mkdir(parents=True, exist_ok=True)
     disk_name = f"emp{employee_id}_{uuid.uuid4().hex[:10]}_{original_name}"
@@ -883,7 +925,7 @@ def upload_employee_document(
         title=title.strip() or original_name,
         file_name=original_name,
         stored_path=rel_path,
-        mime_type=upload_file.content_type or "application/octet-stream",
+        mime_type=DOCUMENT_MIME_TYPES[ext],
         file_size_bytes=len(raw_bytes),
         is_confidential=is_confidential if is_hr_admin(current_user) else False,
         uploaded_by_user_id=current_user.id,

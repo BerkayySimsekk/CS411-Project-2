@@ -8,7 +8,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.modules.ai_automation import ollama_client
-from app.modules.ai_automation.models import TrainingRecommendation
+from app.modules.ai_automation.models import DecisionRecommendation, TrainingRecommendation
 from app.modules.ai_automation.schemas import TrainingDecisionIn, TrainingGenerationOut, TrainingSkillGap
 from app.modules.auth.models import User
 from app.modules.core_hr.models import Employee
@@ -146,15 +146,19 @@ def generate_training_recommendations(db: Session, employee_id: int) -> Training
     return result("Matching training recommendations are ready for HR review.")
 
 
-def decide_training_recommendation(
-    db: Session, recommendation_id: int, body: TrainingDecisionIn, current_user: User
-) -> TrainingRecommendation:
-    recommendation = db.get(TrainingRecommendation, recommendation_id)
+def decide_recommendation(
+    db: Session,
+    recommendation_id: int,
+    body: TrainingDecisionIn,
+    current_user: User,
+    model: type[TrainingRecommendation] | type[DecisionRecommendation],
+) -> TrainingRecommendation | DecisionRecommendation:
+    recommendation = db.get(model, recommendation_id)
     if recommendation is None:
-        raise HTTPException(status_code=404, detail="Training recommendation not found.")
+        raise HTTPException(status_code=404, detail="Recommendation not found.")
     saved = db.execute(
-        update(TrainingRecommendation)
-        .where(TrainingRecommendation.id == recommendation_id, TrainingRecommendation.status == "PENDING")
+        update(model)
+        .where(model.id == recommendation_id, model.status == "PENDING")
         .values(
             status=body.decision,
             reviewed_by_user_id=current_user.id,

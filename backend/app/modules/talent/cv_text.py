@@ -45,7 +45,7 @@ def read_cv_upload(upload: UploadFile) -> tuple[str, bytes, str]:
     return filename, data, _MIME[ext]
 
 
-def extract_cv_text(filename: str, data: bytes) -> str:
+def extract_cv_text(filename: str, data: bytes, *, max_pdf_pages: int | None = None) -> str:
     ext = Path(filename).suffix.lower()
     if ext == ".txt":
         return data.decode("utf-8", errors="replace")
@@ -58,7 +58,8 @@ def extract_cv_text(filename: str, data: bytes) -> str:
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(data))
-        return "\n".join((page.extract_text() or "") for page in reader.pages)
+        pages = reader.pages if max_pdf_pages is None else reader.pages[:max_pdf_pages]
+        return "\n".join((page.extract_text() or "") for page in pages)
     return ""
 
 

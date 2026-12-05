@@ -82,7 +82,12 @@ PAYROLL_REQUEST_TERMS = re.compile(
     r"göster\w*|getir\w*|görmek|son|brüt)\b"
 )
 TURKISH_YEARLY_TERMS = re.compile(r"\b(?:yıllık|yılda|her yıl|senelik|senede)\b")
-TURKISH_QUESTION_TERMS = re.compile(r"[ğış]|\b(?:izin|izni|kaç|kac|şirket|sirket|bordro|neden)\b")
+TURKISH_QUESTION_TERMS = re.compile(r"[ğış]|\b(?:izin|izni|kaç|kac|şirket|sirket|bordro|neden|yan hak\w*|neler|hangi)\b")
+BENEFITS_QUESTION = re.compile(
+    r"\b(?:employee benefits|benefits|health insurance|medical coverage|dental coverage|"
+    r"wellness|learning stipend|yan hak\w*|sağlık sigortası|diş sigortası|"
+    r"(?:eğitim|sertifika) (?:bütçesi|desteği))\b"
+)
 TURKISH_POLICY_ALIASES = (
     (re.compile(r"\b(?:hastalık|raporlu)\b"), ("sick",)),
     (re.compile(r"\b(?:ebeveyn|doğum|babalık|annelik)\b"), ("parental",)),
@@ -223,7 +228,13 @@ def chat_with_copilot(db: Session, question: str, current_user: User) -> Copilot
 
     keywords = _policy_question_keywords(normalized)
     matches = []
-    if keywords:
+    if BENEFITS_QUESTION.search(normalized) and not re.search(r"\bbenefits of\b", normalized):
+        benefit_policy = db.scalar(
+            select(PolicyDocument).where(PolicyDocument.slug == "benefits-and-learning-stipend")
+        )
+        if benefit_policy is not None:
+            matches.append((1, benefit_policy))
+    elif keywords:
         for policy in db.scalars(select(PolicyDocument)):
             title_keywords = _policy_keywords(f"{policy.title} {policy.slug}")
             content_keywords = _policy_keywords(policy.content_markdown)

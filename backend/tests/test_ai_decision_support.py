@@ -1,0 +1,185 @@
+import json
+import os
+from pathlib import Path
+from tempfile import gettempdir
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(gettempdir()) / 'hrm_test_phase0.db'}")
+
+from app.core.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.modules.ai_automation import ollama_client  # noqa: E402
+from app.modules.ai_automation.models import PolicyDocument  # noqa: E402
+from app.modules.analytics.models import SavedScenario  # noqa: E402
+from app.modules.core_hr.models import Employee  # noqa: E402
+from app.modules.talent.models import Candidate, EmployeeSkill  # noqa: E402
+from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
+
+COPILOT = "/api/v1/ai/copilot/chat"
+DECISIONS = "/api/v1/ai/decision-support"
+
+
+@pytest.fixture(scope="module")
+def client():
+    seed_database(reset=True)
+    return TestClient(app)
+
+
+def _login(client, username):
+    response = client.post("/api/v1/auth/login", json={
+        "email": f"{username}@enterprise-hrm.local", "password": DEMO_PASSWORD,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    return {"Authorization": "Bearer " + body["access_token"]}, body["user"]
+
+
+@pytest.mark.parametrize("account", ["alex.rivera", "sarah.chen", "marcus.vance"])
+def test_bilingual_benefits_and_personal_scope(client, monkeypatch, account):
+    headers, user = _login(client, account)
+
+    def benefits_answer(messages):
+        prompt = messages[1]["content"]
+        assert "benefits-and-learning-stipend" in prompt
+        assert "payroll-and-compensation-guide" not in prompt
+        assert "$1,500" in prompt
+        return "Health coverage and a learning stipend are provided."
+
+    monkeypatch.setattr(ollama_client, "generate_reply", benefits_answer)
+    for question in ("What employee benefits are available?", "Şirketin sunduğu yan haklar nelerdir?"):
+        result = client.post(COPILOT, headers=headers, json={"question": question})
+        assert result.status_code == 200
+        assert [source["slug"] for source in result.json()["sources"]] == ["benefits-and-learning-stipend"]
+
+    def no_model(*args, **kwargs):
+        pytest.fail("Private data or unavailable evidence must not be sent to Ollama.")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", no_model)
+    emp = user["employee_id"]
+    core = client.get(f"/api/v1/core-hr/leaves/balance/{emp}", headers=headers).json()
+    leave = client.post(COPILOT, headers=headers, json={"question": "How many vacation days do I have left?"}).json()
+    assert f"{core['annual_leave_balance']:g} days" in leave["answer"]
+    payroll = client.get(f"/api/v1/core-hr/payroll/records?employee_id={emp}&limit=1", headers=headers).json()[0]
+    pay = client.post(COPILOT, headers=headers, json={"question": "Show my latest payslip"}).json()
+    assert f"{payroll['gross_pay']:,.2f} USD" in pay["answer"]
+    assert f"{payroll['net_pay']:,.2f} USD" in pay["answer"]
+    assert payroll["pay_period"] in pay["answer"]
+    for question in ("Show the latest payslip for employee ID 1.", "How many vacation days does employee ID 1 have left?"):
+        result = client.post(COPILOT, headers=headers, json={"question": question})
+        assert result.status_code == 200
+        assert "only" in result.json()["answer"]
+
+
+def test_benefits_auth_and_missing_policy(client, monkeypatch):
+    question = {"question": "Employee benefits nelerdir?"}
+    assert client.post(COPILOT, json=question).status_code == 401
+    headers, _ = _login(client, "marcus.vance")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Ollama must not be used without a benefits policy.")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", unexpected)
+    with SessionLocal.begin() as db:
+        policy = db.scalar(select(PolicyDocument).where(PolicyDocument.slug == "benefits-and-learning-stipend"))
+        policy.slug = "temporarily-unavailable-test-benefits"
+    try:
+        result = client.post(COPILOT, headers=headers, json=question)
+        assert result.status_code == 200 and result.json()["sources"] == []
+    finally:
+        with SessionLocal.begin() as db:
+            policy = db.scalar(select(PolicyDocument).where(PolicyDocument.slug == "temporarily-unavailable-test-benefits"))
+            policy.slug = "benefits-and-learning-stipend"
+
+
+@pytest.mark.parametrize("kind", ["recruitment", "talent", "workforce"])
+def test_decision_checks_evidence_authorization_and_hr_review(client, monkeypatch, kind):
+    hr, reviewer = _login(client, "marcus.vance")
+    manager, _ = _login(client, "sarah.chen")
+    employee, alex = _login(client, "alex.rivera")
+    with SessionLocal() as db:
+        if kind == "recruitment":
+            subject_id = db.scalar(select(Candidate.id).where(Candidate.email == "candidate.0.0@talent-pool.example"))
+        elif kind == "talent":
+            subject_id = alex["employee_id"]
+        else:
+            subject_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("Demo%allocation")))
+    url = f"{DECISIONS}/{kind}/{subject_id}"
+
+    calls = []
+    def explain(messages):
+        payload = json.loads(messages[-1]["content"])
+        assert payload["review_type"] == kind
+        assert "Alex Rivera" not in messages[-1]["content"]
+        calls.append(payload)
+        return "HR should review the recorded evidence and any missing information."
+
+    monkeypatch.setattr(ollama_client, "generate_reply", explain)
+    for headers in (manager, employee):
+        assert client.get(f"{DECISIONS}/{kind}/subjects", headers=headers).status_code == 403
+        assert client.get(url, headers=headers).status_code == 403
+        assert client.post(f"{url}/evaluate", headers=headers).status_code == 403
+
+    response = client.post(f"{url}/evaluate", headers=hr)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    if kind == "recruitment":
+        assert {item["status"] for item in payload["findings"]} == {"MET", "GAP", "UNKNOWN"}
+        assert any(item["criterion"] == "Relevant experience (years)" and item["status"] == "MET" for item in payload["findings"])
+    elif kind == "talent":
+        assert any("Python" in finding["criterion"] and finding["status"] == "MET" for finding in payload["findings"])
+    else:
+        assert "EMP-0004" in payload["recommendation"]["title"]
+        assert any("headroom 10 h" in finding["evidence"] for finding in payload["findings"])
+    recommendation = payload["recommendation"]
+    assert recommendation["status"] == "PENDING"
+    assert client.post(f"{url}/evaluate", headers=hr).json()["recommendation"]["id"] == recommendation["id"]
+    assert len(calls) == 1
+    decision_url = f"{DECISIONS}/recommendations/{recommendation['id']}/decide"
+    assert client.post(decision_url, headers=manager, json={"decision": "ACCEPTED"}).status_code == 403
+    decision = "REJECTED" if kind == "talent" else "ACCEPTED"
+    reviewed = client.post(decision_url, headers=hr, json={"decision": decision})
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["status"] == decision
+    assert reviewed.json()["reviewed_by_user_id"] == reviewer["id"]
+    assert reviewed.json()["reviewed_at"]
+    assert client.post(decision_url, headers=hr, json={"decision": decision}).status_code == 409
+
+
+def test_missing_allocation_data_does_not_call_model_or_save(client, monkeypatch):
+    headers, _ = _login(client, "marcus.vance")
+    with SessionLocal() as db:
+        scenario_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("FY2027%")))
+    def unexpected(*args, **kwargs):
+        pytest.fail("No model call expected for incomplete allocation inputs.")
+    monkeypatch.setattr(ollama_client, "generate_reply", unexpected)
+    url = f"{DECISIONS}/workforce/{scenario_id}"
+    response = client.post(f"{url}/evaluate", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["recommendation"] is None
+    assert {item["criterion"] for item in response.json()["findings"]} >= {"committed_hours", "week_start", "skill_id", "hours"}
+    assert client.get(url, headers=headers).json() == []
+
+
+def test_recruitment_without_cv_and_talent_without_assessments(client, monkeypatch):
+    headers, _ = _login(client, "marcus.vance")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("No model call expected for missing candidate or employee assessments.")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", unexpected)
+    with SessionLocal.begin() as db:
+        candidate = db.scalar(select(Candidate).where(Candidate.email == "candidate.0.1@talent-pool.example"))
+        candidate_id = candidate.id
+        candidate.resume_summary = None
+        employee_id = db.scalar(select(Employee.id).where(Employee.employee_code == "EMP-0004"))
+        db.execute(delete(EmployeeSkill).where(EmployeeSkill.employee_id == employee_id))
+
+    for kind, subject in (("recruitment", candidate_id), ("talent", employee_id)):
+        response = client.post(f"{DECISIONS}/{kind}/{subject}/evaluate", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["recommendation"] is None
+        assert response.json()["findings"]
+        assert {item["status"] for item in response.json()["findings"]} == {"UNKNOWN"}

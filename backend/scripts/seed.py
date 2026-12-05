@@ -156,6 +156,7 @@ def seed_database(*, reset: bool = False) -> None:
                 max_salary=float(max_s),
                 approved_headcount=hc,
                 is_critical_role=crit,
+                description="Demo criteria.\nMinimum relevant experience: 3 years" if code == "ENG-SR" else None,
             )
             db.add(p)
             positions[code] = p
@@ -971,6 +972,9 @@ def seed_database(*, reset: bool = False) -> None:
                     else stages_cycle[(r_idx + c_idx) % len(stages_cycle)]
                 )
                 c_name = f"{FIRST_NAMES[(r_idx * 4 + c_idx) % len(FIRST_NAMES)].capitalize()} {LAST_NAMES[(r_idx * 3 + c_idx) % len(LAST_NAMES)]}"
+                summary = f"Experienced specialist in {', '.join(dept_skill_map[d_code][:2])} with strong delivery track record."
+                if r_idx == 0 and c_idx == 0:
+                    summary += "\nPython: 4/5\nTypeScript & React: 2/5\nRelevant experience: 4 years"
                 db.add(
                     Candidate(
                         requisition_id=req.id,
@@ -978,7 +982,7 @@ def seed_database(*, reset: bool = False) -> None:
                         email=f"candidate.{r_idx}.{c_idx}@talent-pool.example",
                         stage=c_stage.value,
                         match_score=float(rng.randint(62, 96)),
-                        resume_summary=f"Experienced specialist in {', '.join(dept_skill_map[d_code][:2])} with strong delivery track record.",
+                        resume_summary=summary,
                         applied_date=today - timedelta(days=rng.randint(4, 35)),
                         hired_date=today - timedelta(days=6) if c_stage == CandidateStage.HIRED else None,
                     )
@@ -1091,6 +1095,21 @@ def seed_database(*, reset: bool = False) -> None:
             )
         )
 
+        db.add(
+            SavedScenario(
+                name="Demo · Engineering weekly allocation",
+                description="Example demand and existing commitments for a one-person demo roster.",
+                created_by_user_id=demo_users[2].id,
+                parameters_json={"allocation": {
+                    "department_id": departments["ENG"].id,
+                    "skill_id": skills["Python"].id,
+                    "required_level": 3,
+                    "hours": 6,
+                    "week_start": "2026-12-07",
+                    "committed_hours": {str(alex.id): 30},
+                }},
+            )
+        )
         db.commit()
         print(
             f"[seed] Successfully seeded {len(all_employees)} employees, "
