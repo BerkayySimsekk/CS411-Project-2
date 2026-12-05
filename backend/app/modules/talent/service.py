@@ -2,7 +2,7 @@
 Module 2 (Person 2) Service Layer.
 
 TODO (Person 2): Implement domain services here:
-  - 2.2.1 Recruitment & ATS (Kanban pipeline, CV keyword matching, Hire -> event_bus.publish("candidate.hired"))
+  - 2.2.1 Recruitment & ATS lives in ats_service.py (pipeline, keyword match, hire -> candidate.hired)
   - 2.2.2 Onboarding & Offboarding (Automated departmental task checklists & access tracking)
   - 2.2.3 Performance & Goal Management (OKRs, KPIs, 360-degree feedback, appraisal cycles)
   - 2.2.4 Learning & Development (Training catalog, enrollments, skill assessments)
