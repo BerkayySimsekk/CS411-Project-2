@@ -13,7 +13,7 @@ TEAM CONTRACT:
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -33,5 +33,56 @@ class SavedScenario(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class AttritionModelRun(Base):
+    """3.2.3: one trained attrition model. The newest row is the one in use.
+
+    model_json holds everything needed to score without retraining: feature names,
+    standardisation means/stds, imputation values, weights and intercept.
+    """
+
+    __tablename__ = "attrition_model_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    trained_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        index=True,
+    )
+    trained_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    n_samples: Mapped[int] = mapped_column(Integer, nullable=False)
+    n_leavers: Mapped[int] = mapped_column(Integer, nullable=False)
+    n_excluded: Mapped[int] = mapped_column(Integer, nullable=False)
+    roc_auc: Mapped[float | None] = mapped_column(Float, nullable=True)
+    model_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    metrics_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
+class WorkforceTarget(Base):
+    """3.2.2: HR's objective for one department (one active row per department)."""
+
+    __tablename__ = "workforce_targets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    department_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("departments.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    target_headcount: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_month: Mapped[str] = mapped_column(String(7), nullable=False)  # YYYY-MM
+    monthly_budget: Mapped[float | None] = mapped_column(Float, nullable=True)
+    raise_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
