@@ -1,53 +1,28 @@
-"""Module 2 feature 2.2.1 — applicant tracking authorization, pipeline, and hire."""
+"""Talent ATS, hiring and onboarding/offboarding demo scenarios."""
 
 import base64
-import os
-from pathlib import Path
-import tempfile
 
-_TEST_DB = Path(tempfile.gettempdir()) / "hrm_test_talent_ats.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB.as_posix()}"
+import pytest
+from sqlalchemy import select
 
-from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import select  # noqa: E402
-
-from app.core.database import SessionLocal  # noqa: E402
-from app.core.events import event_bus  # noqa: E402
-from app.main import app  # noqa: E402
-from app.modules.ai_automation import ollama_client  # noqa: E402
-from app.modules.ai_automation.models import WorkflowRequest  # noqa: E402
-from app.modules.auth.models import User  # noqa: E402
-from app.modules.core_hr.models import EmployeeDocument  # noqa: E402
-from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
-
-import pytest  # noqa: E402
+from app.core.events import event_bus
+from app.modules.ai_automation import ollama_client
+from app.modules.ai_automation.models import WorkflowRequest
+from app.modules.auth.models import User
+from app.modules.core_hr.models import EmployeeDocument
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _prepare_seeded_db():
-    seed_database(reset=True)
-    yield
-
-
-client = TestClient(app)
-
-
-def _login(email: str) -> tuple[dict[str, str], dict]:
-    res = client.post("/api/v1/auth/login", json={"email": email, "password": DEMO_PASSWORD})
-    assert res.status_code == 200, res.text
-    body = res.json()
-    return {"Authorization": f"Bearer {body['access_token']}"}, body["user"]
-
-
-def test_employee_cannot_open_applicant_tracking():
-    headers, _user = _login("alex.rivera@enterprise-hrm.local")
+def test_employee_cannot_open_applicant_tracking(talent_demo_module):
+    client = talent_demo_module.client
+    headers, _user = talent_demo_module.login("alex.rivera@enterprise-hrm.local")
     res = client.get("/api/v1/talent/requisitions", headers=headers)
     assert res.status_code == 403
 
 
-def test_manager_sees_only_own_department_requisitions():
-    manager_headers, _sarah = _login("sarah.chen@enterprise-hrm.local")
-    admin_headers, _marcus = _login("marcus.vance@enterprise-hrm.local")
+def test_manager_sees_only_own_department_requisitions(talent_demo_module):
+    client = talent_demo_module.client
+    manager_headers, _sarah = talent_demo_module.login("sarah.chen@enterprise-hrm.local")
+    admin_headers, _marcus = talent_demo_module.login("marcus.vance@enterprise-hrm.local")
 
     admin_codes = {
         item["req_code"] for item in client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"]
@@ -78,13 +53,14 @@ def test_manager_sees_only_own_department_requisitions():
     assert create_res.status_code == 403
 
 
-def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
+def test_pipeline_match_score_scorecard_and_hire(talent_demo_module, monkeypatch):
+    client = talent_demo_module.client
     def unavailable(*args, **kwargs):
         pytest.fail("Onboarding must never call Ollama.")
 
     monkeypatch.setattr(ollama_client, "generate_reply", unavailable)
-    admin_headers, marcus = _login("marcus.vance@enterprise-hrm.local")
-    manager_headers, sarah = _login("sarah.chen@enterprise-hrm.local")
+    admin_headers, marcus = talent_demo_module.login("marcus.vance@enterprise-hrm.local")
+    manager_headers, sarah = talent_demo_module.login("sarah.chen@enterprise-hrm.local")
     seed_reqs = client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"]
     eng = next(item for item in seed_reqs if item["req_code"] == "REQ-2026-01")
 
@@ -249,7 +225,7 @@ def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
     assert task["documents"] == []
     task_url = f"{reviews_url}/{task['id']}"
 
-    with SessionLocal.begin() as db:
+    with talent_demo_module.sessions.begin() as db:
         event_bus.publish("candidate.hired", hired_events[-1].payload, db=db)
         event_bus.publish("candidate.hired", hired_events[-1].payload, db=db)
         hiring_admin = db.get(User, marcus["id"])
@@ -272,7 +248,7 @@ def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
         assert task_ids == [task["id"]]
         assert unrelated_document_id is not None
 
-    other_hr_headers, _ = _login("other-hr@enterprise-hrm.local")
+    other_hr_headers, _ = talent_demo_module.login("other-hr@enterprise-hrm.local")
     assert client.get(reviews_url, headers=other_hr_headers).json() == []
     assert client.get(reviews_url, headers=manager_headers).status_code == 403
     assert client.post(f"{task_url}/complete", headers=other_hr_headers).status_code == 404
@@ -340,9 +316,10 @@ def test_pipeline_match_score_scorecard_and_hire(monkeypatch):
     assert client.post(f"{task_url}/complete", headers=admin_headers).status_code == 409
 
 
-def test_cv_upload_skill_ticks_and_position_info():
-    headers, _marcus = _login("marcus.vance@enterprise-hrm.local")
-    employee_headers, _alex = _login("alex.rivera@enterprise-hrm.local")
+def test_cv_upload_skill_ticks_and_position_info(talent_demo_module):
+    client = talent_demo_module.client
+    headers, _marcus = talent_demo_module.login("marcus.vance@enterprise-hrm.local")
+    employee_headers, _alex = talent_demo_module.login("alex.rivera@enterprise-hrm.local")
     eng = next(
         item
         for item in client.get("/api/v1/talent/requisitions", headers=headers).json()["items"]
@@ -410,3 +387,282 @@ def test_cv_upload_skill_ticks_and_position_info():
         json={"skill_names": ["Python"]},
     )
     assert blocked.status_code == 400
+
+
+def _hire_candidate(client, admin_headers, manager_headers, requisition, full_name, email, manager_id):
+    added = client.post(
+        "/api/v1/talent/candidates",
+        headers=manager_headers or admin_headers,
+        json={
+            "requisition_id": requisition["id"],
+            "full_name": full_name,
+            "email": email,
+            "resume_summary": "Python and delivery.",
+        },
+    )
+    assert added.status_code == 201, added.text
+    candidate = added.json()
+    mover = manager_headers or admin_headers
+    for stage in ("SCREENING", "INTERVIEW", "OFFER"):
+        moved = client.patch(
+            f"/api/v1/talent/candidates/{candidate['id']}",
+            headers=mover,
+            json={"stage": stage},
+        )
+        assert moved.status_code == 200, moved.text
+    hire_body = {
+        "first_name": full_name.split()[0],
+        "last_name": full_name.split()[1],
+        "base_salary": 120000,
+    }
+    if manager_id is not None:
+        hire_body["manager_id"] = manager_id
+    hired = client.post(
+        f"/api/v1/talent/candidates/{candidate['id']}/hire",
+        headers=admin_headers,
+        json=hire_body,
+    )
+    assert hired.status_code == 200, hired.text
+    return hired.json()
+
+
+def test_hire_opens_onboarding_and_termination_opens_offboarding(talent_demo_module):
+    client = talent_demo_module.client
+    admin_headers, marcus = talent_demo_module.login("marcus.vance@enterprise-hrm.local")
+    manager_headers, sarah = talent_demo_module.login("sarah.chen@enterprise-hrm.local")
+    employee_headers, _alex = talent_demo_module.login("alex.rivera@enterprise-hrm.local")
+    seed_reqs = client.get("/api/v1/talent/requisitions", headers=admin_headers).json()["items"]
+    eng = next(item for item in seed_reqs if item["req_code"] == "REQ-2026-01")
+    hr = next(item for item in seed_reqs if item["req_code"] == "REQ-2026-05")
+
+    eng_managers = client.get(
+        f"/api/v1/talent/requisitions/{eng['id']}/hire-managers",
+        headers=admin_headers,
+    )
+    assert eng_managers.status_code == 200, eng_managers.text
+    assert any(item["id"] == sarah["employee_id"] for item in eng_managers.json()["items"])
+    hr_managers = client.get(
+        f"/api/v1/talent/requisitions/{hr['id']}/hire-managers",
+        headers=admin_headers,
+    )
+    assert hr_managers.status_code == 200, hr_managers.text
+    assert all(item["id"] != sarah["employee_id"] for item in hr_managers.json()["items"])
+
+    created = client.post(
+        "/api/v1/talent/requisitions",
+        headers=admin_headers,
+        json={
+            "title": "Checklist Engineer",
+            "department_id": eng["department_id"],
+            "position_id": eng["position_id"],
+            "openings": 1,
+        },
+    )
+    assert created.status_code == 201, created.text
+    hired = _hire_candidate(
+        client,
+        admin_headers,
+        manager_headers,
+        created.json(),
+        "Lina Ortega",
+        "lina.ortega@talent-pool.example",
+        sarah["employee_id"],
+    )
+    employee_id = hired["employee_id"]
+
+    listed = client.get("/api/v1/talent/onboarding-checklists", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    item = next(row for row in listed.json()["items"] if row["employee_id"] == employee_id)
+    assert [task["owner_group"] for task in item["tasks"]] == ["HR", "IT", "DEPARTMENT"]
+    assert item["tasks"][2]["assignee_name"] == "Sarah Chen"
+    assert all(len(task["items"]) == 3 for task in item["tasks"])
+    assert all(step["can_complete"] for task in item["tasks"] for step in task["items"])
+
+    with talent_demo_module.sessions.begin() as db:
+        event_bus.publish(
+            "candidate.hired",
+            {
+                "candidate_id": hired["candidate"]["id"],
+                "employee_id": employee_id,
+                "hired_by_user_id": marcus["id"],
+            },
+            db=db,
+        )
+        workflows = db.scalars(
+            select(WorkflowRequest.id).where(
+                WorkflowRequest.request_type == "ONBOARDING_CHECKLIST",
+                WorkflowRequest.requester_employee_id == employee_id,
+            )
+        ).all()
+        assert len(workflows) == 1
+
+    manager_view = client.get(
+        f"/api/v1/talent/onboarding-checklists?employee_id={employee_id}",
+        headers=manager_headers,
+    )
+    assert manager_view.status_code == 200
+    department_task = next(task for task in manager_view.json()["items"][0]["tasks"] if task["owner_group"] == "DEPARTMENT")
+    hr_task = next(task for task in manager_view.json()["items"][0]["tasks"] if task["owner_group"] == "HR")
+    it_task = next(task for task in manager_view.json()["items"][0]["tasks"] if task["owner_group"] == "IT")
+    assert all(step["can_complete"] for step in department_task["items"])
+    assert all(not step["can_complete"] for step in hr_task["items"])
+
+    hidden = client.get(
+        f"/api/v1/talent/onboarding-checklists?employee_id={employee_id}",
+        headers=employee_headers,
+    )
+    assert hidden.status_code == 403
+    assert client.post(
+        f"/api/v1/talent/onboarding-items/{hr_task['items'][0]['id']}/complete",
+        headers=manager_headers,
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/talent/onboarding-items/{department_task['items'][0]['id']}/complete",
+        headers=employee_headers,
+    ).status_code == 403
+
+    for step in department_task["items"]:
+        done = client.post(
+            f"/api/v1/talent/onboarding-items/{step['id']}/complete",
+            headers=manager_headers,
+        )
+        assert done.status_code == 200, done.text
+    assert next(task for task in done.json()["tasks"] if task["id"] == department_task["id"])["status"] == "DONE"
+
+    for task in (hr_task, it_task):
+        for step in task["items"]:
+            closed = client.post(
+                f"/api/v1/talent/onboarding-items/{step['id']}/complete",
+                headers=admin_headers,
+            )
+            assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "COMPLETE"
+    assert client.post(
+        f"/api/v1/talent/onboarding-items/{hr_task['items'][0]['id']}/complete",
+        headers=admin_headers,
+    ).status_code == 409
+
+    profile = client.get(f"/api/v1/core-hr/employees/{employee_id}", headers=admin_headers)
+    assert profile.json()["status"] == "ONBOARDING"
+
+    hr_req = client.post(
+        "/api/v1/talent/requisitions",
+        headers=admin_headers,
+        json={
+            "title": "Checklist Partner",
+            "department_id": hr["department_id"],
+            "position_id": hr["position_id"],
+            "openings": 1,
+        },
+    )
+    assert hr_req.status_code == 201, hr_req.text
+    blocked_manager = client.post(
+        "/api/v1/talent/candidates",
+        headers=admin_headers,
+        json={
+            "requisition_id": hr_req.json()["id"],
+            "full_name": "Nora Wells",
+            "email": "nora.wells@talent-pool.example",
+            "resume_summary": "HR partner.",
+        },
+    )
+    assert blocked_manager.status_code == 201, blocked_manager.text
+    nora = blocked_manager.json()
+    for stage in ("SCREENING", "INTERVIEW", "OFFER"):
+        assert client.patch(
+            f"/api/v1/talent/candidates/{nora['id']}",
+            headers=admin_headers,
+            json={"stage": stage},
+        ).status_code == 200
+    assert client.post(
+        f"/api/v1/talent/candidates/{nora['id']}/hire",
+        headers=admin_headers,
+        json={
+            "first_name": "Nora",
+            "last_name": "Wells",
+            "base_salary": 110000,
+            "manager_id": sarah["employee_id"],
+        },
+    ).status_code == 400
+
+    other = _hire_candidate(
+        client,
+        admin_headers,
+        None,
+        hr_req.json(),
+        "Owen Blake",
+        "owen.blake@talent-pool.example",
+        None,
+    )
+    other_view = client.get(
+        f"/api/v1/talent/onboarding-checklists?employee_id={other['employee_id']}",
+        headers=manager_headers,
+    )
+    assert other_view.status_code == 403
+
+    terminated = client.patch(
+        f"/api/v1/core-hr/employees/{employee_id}",
+        headers=admin_headers,
+        json={"status": "TERMINATED", "termination_reason": "Checklist trial", "termination_date": profile.json()["hire_date"]},
+    )
+    assert terminated.status_code == 200, terminated.text
+    assert terminated.json()["status"] == "TERMINATED"
+
+    offboarding = client.get(
+        f"/api/v1/talent/offboarding-checklists?employee_id={employee_id}",
+        headers=admin_headers,
+    )
+    assert offboarding.status_code == 200, offboarding.text
+    exit_list = offboarding.json()["items"][0]
+    assert [task["owner_group"] for task in exit_list["tasks"]] == ["HR", "IT", "DEPARTMENT"]
+    assert exit_list["tasks"][2]["assignee_name"] == "Sarah Chen"
+    assert all(len(task["items"]) == 3 for task in exit_list["tasks"])
+
+    with talent_demo_module.sessions.begin() as db:
+        event_bus.publish("employee.offboarding_started", {"employee_id": employee_id}, db=db)
+        event_bus.publish("employee.offboarding_started", {}, db=db)
+        exit_workflows = db.scalars(
+            select(WorkflowRequest.id).where(
+                WorkflowRequest.request_type == "OFFBOARDING_CHECKLIST",
+                WorkflowRequest.requester_employee_id == employee_id,
+            )
+        ).all()
+        assert len(exit_workflows) == 1
+
+    assert client.get(
+        f"/api/v1/talent/offboarding-checklists?employee_id={employee_id}",
+        headers=employee_headers,
+    ).status_code == 403
+    exit_department = next(task for task in exit_list["tasks"] if task["owner_group"] == "DEPARTMENT")
+    for step in exit_department["items"]:
+        exit_done = client.post(
+            f"/api/v1/talent/offboarding-items/{step['id']}/complete",
+            headers=manager_headers,
+        )
+        assert exit_done.status_code == 200, exit_done.text
+    assert client.get(f"/api/v1/core-hr/employees/{employee_id}", headers=admin_headers).json()["status"] == "TERMINATED"
+
+
+def test_employee_reads_only_own_onboarding_without_completion_actions(talent_demo):
+    from app.modules.talent.checklist_service import ensure_onboarding_checklist
+
+    client = talent_demo.client
+    employee_headers, alex = talent_demo.login("alex.rivera")
+    _, sarah = talent_demo.login("sarah.chen")
+    with talent_demo.sessions() as db:
+        ensure_onboarding_checklist(db, alex["employee_id"])
+        ensure_onboarding_checklist(db, sarah["employee_id"])
+
+    response = client.get("/api/v1/talent/onboarding-checklists", headers=employee_headers)
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["employee_id"] for item in items] == [alex["employee_id"]]
+    steps = [step for task in items[0]["tasks"] for step in task["items"]]
+    assert len(steps) == 9 and not any(step["can_complete"] for step in steps)
+    assert client.post(
+        f"/api/v1/talent/onboarding-items/{steps[0]['id']}/complete", headers=employee_headers,
+    ).status_code == 403
+    assert client.get(
+        "/api/v1/talent/onboarding-checklists", headers=employee_headers, params={"employee_id": sarah["employee_id"]},
+    ).status_code == 403
+    assert client.get("/api/v1/talent/offboarding-checklists", headers=employee_headers).json()["items"] == []

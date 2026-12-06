@@ -26,6 +26,8 @@ from app.modules.talent.ats_schemas import (
     CandidateOut,
     CandidatePage,
     CandidateUpdate,
+    HireManagerOut,
+    HireManagerPage,
     HireRequest,
     HireResult,
     RequisitionCreate,
@@ -660,6 +662,49 @@ def _link_existing_hire(
     )
 
 
+def list_hire_managers(db: Session, user: User, requisition_id: int) -> HireManagerPage:
+    """Managers who can open and finish the department onboarding task for this hire."""
+    _require_hr(user)
+    requisition = _get_requisition(db, requisition_id)
+    items = _department_managers(db, requisition.department_id)
+    return HireManagerPage(items=items, total=len(items))
+
+
+def _department_managers(db: Session, department_id: int) -> list[HireManagerOut]:
+    rows = db.execute(
+        select(Employee, Position.title)
+        .join(User, User.employee_id == Employee.id)
+        .outerjoin(Position, Position.id == Employee.position_id)
+        .where(
+            Employee.department_id == department_id,
+            Employee.status == EmploymentStatus.ACTIVE.value,
+            User.role == Role.MANAGER.value,
+            User.is_active.is_(True),
+        )
+        .order_by(Employee.first_name, Employee.last_name)
+    ).all()
+    return [
+        HireManagerOut(
+            id=employee.id,
+            full_name=f"{employee.first_name} {employee.last_name}",
+            position_title=title or "",
+        )
+        for employee, title in rows
+    ]
+
+
+def _require_hire_manager(db: Session, department_id: int, manager_id: int | None) -> int | None:
+    if manager_id is None:
+        return None
+    allowed = {item.id for item in _department_managers(db, department_id)}
+    if manager_id not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pick a manager from this requisition's department, or leave manager empty.",
+        )
+    return manager_id
+
+
 def hire_candidate(db: Session, user: User, candidate_id: int, payload: HireRequest) -> HireResult:
     _require_hr(user)
     candidate = _get_candidate(db, candidate_id)
@@ -689,6 +734,8 @@ def hire_candidate(db: Session, user: User, candidate_id: int, payload: HireRequ
             detail="Every opening on this requisition is already filled.",
         )
 
+    manager_id = _require_hire_manager(db, requisition.department_id, payload.manager_id)
+
     email = candidate.email.strip().lower()
     existing = db.scalar(select(Employee).where(Employee.email == email))
     if existing is not None and (
@@ -714,7 +761,7 @@ def hire_candidate(db: Session, user: User, candidate_id: int, payload: HireRequ
                 work_arrangement=payload.work_arrangement,
                 department_id=requisition.department_id,
                 position_id=requisition.position_id,
-                manager_id=payload.manager_id,
+                manager_id=manager_id,
                 base_salary=payload.base_salary,
             ),
             user,
