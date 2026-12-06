@@ -10,6 +10,11 @@ import type {
   GoalOKR,
   GoalPage,
   HireResult,
+  EmployeeLearningProfile,
+  LearningCourse,
+  CourseDetailsUpdate,
+  LearningEnrollment,
+  LearningCompletionReview,
   PerformanceEmployee,
   PerformanceReview,
   Requisition,
@@ -29,6 +34,35 @@ function toQuery(params: Record<string, string | number | undefined | null>): st
 }
 
 export const talentApi = {
+  updateLearningCourse(courseId: number, body: CourseDetailsUpdate): Promise<LearningCourse> {
+    return apiFetch(`/talent/learning/courses/${courseId}/details`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  },
+  listLearningEnrollments(employeeId: number): Promise<LearningEnrollment[]> {
+    return apiFetch(`/talent/learning/employees/${employeeId}/enrollments`);
+  },
+  enrollInCourse(employeeId: number, courseId: number): Promise<LearningEnrollment> {
+    return apiFetch(`/talent/learning/employees/${employeeId}/enrollments`, {
+      method: "POST",
+      body: JSON.stringify({ course_id: courseId }),
+    });
+  },
+  getCompletionReview(employeeId: number, enrollmentId: number): Promise<LearningCompletionReview> {
+    return apiFetch(`/talent/learning/employees/${employeeId}/enrollments/${enrollmentId}/completion-review`);
+  },
+  approveCompletion(employeeId: number, enrollmentId: number, levels: { skill_id: number; level: number }[]): Promise<LearningCompletionReview> {
+    return apiFetch(`/talent/learning/employees/${employeeId}/enrollments/${enrollmentId}/completion-review`, {
+      method: "POST", body: JSON.stringify({ levels }),
+    });
+  },
+  listLearningCourses(): Promise<LearningCourse[]> {
+    return apiFetch("/talent/learning/courses");
+  },
+  getEmployeeSkillGaps(employeeId: number): Promise<EmployeeLearningProfile> {
+    return apiFetch(`/talent/learning/employees/${employeeId}/skill-gaps`);
+  },
   listRequisitions(status?: string): Promise<RequisitionPage> {
     return apiFetch<RequisitionPage>(`/talent/requisitions${toQuery({ status })}`);
   },
@@ -252,19 +286,34 @@ export const talentApi = {
   },
 };
 
-export async function fetchCandidateCv(id: number): Promise<Blob> {
+async function fetchTalentFile(path: string, errorMessage: string): Promise<Blob> {
   const token = getStoredToken();
-  const response = await fetch(`/api/v1/talent/candidates/${id}/cv`, {
+  const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "/api/v1";
+  const response = await fetch(`${apiBase}/talent/${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!response.ok) {
-    throw new Error("CV could not be opened.");
+    throw new Error(errorMessage);
   }
   return response.blob();
 }
 
+export function fetchCandidateCv(id: number): Promise<Blob> {
+  return fetchTalentFile(`candidates/${id}/cv`, "CV could not be opened.");
+}
+
 export async function downloadCandidateCv(id: number, filename: string): Promise<void> {
-  const blob = await fetchCandidateCv(id);
+  saveFile(await fetchCandidateCv(id), filename);
+}
+
+export async function downloadLearningCertificate(employeeId: number, enrollmentId: number, reference: string): Promise<void> {
+  const blob = await fetchTalentFile(
+    `learning/employees/${employeeId}/enrollments/${enrollmentId}/certificate`, "Certificate could not be downloaded.",
+  );
+  saveFile(blob, `${reference}.pdf`);
+}
+
+function saveFile(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

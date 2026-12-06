@@ -38,8 +38,8 @@ function ChecklistBody({
   onComplete,
 }: {
   checklist: Checklist;
-  pendingId: number | null;
-  onComplete: (itemId: number) => void;
+  pendingId?: number | null;
+  onComplete?: (itemId: number) => void;
 }) {
   return (
     <ul className="mt-3 space-y-3">
@@ -64,7 +64,7 @@ function ChecklistBody({
                   {item.title}
                   {item.status === "DONE" ? " · Done" : ""}
                 </p>
-                {item.can_complete && (
+                {item.can_complete && onComplete && (
                   <button
                     type="button"
                     className="hrm-btn-main py-1.5 text-xs"
@@ -211,6 +211,43 @@ function filterPage(
 
 export function ChecklistsPage() {
   const { user } = useAuth();
+  if (!user) return null;
+  return user.role === "EMPLOYEE"
+    ? <MyOnboarding key={user.id} userId={user.id} />
+    : <ManageChecklists key={user.id} userId={user.id} />;
+}
+
+function MyOnboarding({ userId }: { userId: number }) {
+  const onboarding = useQuery({
+    queryKey: ["talent", "onboarding", userId, "self"],
+    queryFn: () => talentApi.listOnboarding(),
+  });
+  const checklist = onboarding.data?.items[0];
+  const tasks = checklist?.tasks.flatMap((task) => task.items ?? []) ?? [];
+  const completed = tasks.filter((item) => item.status === "DONE").length;
+
+  return (
+    <section className="hrm-card space-y-3 p-6">
+      <h1 className="text-lg font-extrabold text-[#38455D]">My Onboarding</h1>
+      {onboarding.isPending && <p role="status" className="text-sm">Loading your onboarding checklist…</p>}
+      {onboarding.isError && <p role="alert" className="text-sm text-red-700">{onboarding.error.message}</p>}
+      {onboarding.data && !checklist && <p className="text-sm text-slate-600">You have no onboarding checklist.</p>}
+      {checklist && (
+        <>
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="rounded-full bg-slate-100 px-3 py-1 font-semibold">
+              {checklist.status === "COMPLETE" ? "Complete" : "In progress"}
+            </span>
+            {tasks.length > 0 && <span>{completed} of {tasks.length} steps complete</span>}
+          </div>
+          <ChecklistBody checklist={checklist} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function ManageChecklists({ userId }: { userId: number }) {
   const [params] = useSearchParams();
   const employeeParam = params.get("employee");
   const employeeId = employeeParam && /^\d+$/.test(employeeParam) ? Number(employeeParam) : undefined;
@@ -224,11 +261,11 @@ export function ChecklistsPage() {
   const [expandedOffboarding, setExpandedOffboarding] = useState<Set<number>>(() => new Set());
 
   const onboarding = useQuery({
-    queryKey: ["talent", "onboarding", employeeId ?? "all"],
+    queryKey: ["talent", "onboarding", userId, employeeId ?? "all"],
     queryFn: () => talentApi.listOnboarding(employeeId),
   });
   const offboarding = useQuery({
-    queryKey: ["talent", "offboarding", employeeId ?? "all"],
+    queryKey: ["talent", "offboarding", userId, employeeId ?? "all"],
     queryFn: () => talentApi.listOffboarding(employeeId),
   });
 
@@ -275,19 +312,12 @@ export function ChecklistsPage() {
     });
   }
 
-  const isEmployee = user?.role === "EMPLOYEE";
-  const onboardingEmpty =
-    onboarding.data && onboarding.data.items.length > 0
-      ? "No onboarding checklists match these filters."
-      : isEmployee
-        ? "You have no onboarding checklist."
-        : "No onboarding checklists yet. Hiring a candidate opens one.";
-  const offboardingEmpty =
-    offboarding.data && offboarding.data.items.length > 0
-      ? "No offboarding checklists match these filters."
-      : isEmployee
-        ? "Offboarding checklists stay with HR and the department manager."
-        : "No offboarding checklists yet. Terminating an employee in Core HR opens one.";
+  const onboardingEmpty = onboarding.data?.items.length
+    ? "No onboarding checklists match these filters."
+    : "No onboarding checklists yet. Hiring a candidate opens one.";
+  const offboardingEmpty = offboarding.data?.items.length
+    ? "No offboarding checklists match these filters."
+    : "No offboarding checklists yet. Terminating an employee in Core HR opens one.";
 
   return (
     <div className="space-y-5">

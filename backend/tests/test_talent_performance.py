@@ -1,40 +1,11 @@
-"""2.2.3 performance goals, reviews, and 360 feedback."""
-
-import os
-from pathlib import Path
-import tempfile
-
-_TEST_DB = Path(tempfile.gettempdir()) / "hrm_test_talent_performance.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB.as_posix()}"
-
-from fastapi.testclient import TestClient  # noqa: E402
-
-from app.main import app  # noqa: E402
-from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
-
-import pytest  # noqa: E402
+"""Talent goals, reviews, and 360 feedback demo scenarios."""
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _prepare_seeded_db():
-    seed_database(reset=True)
-    yield
-
-
-client = TestClient(app)
-
-
-def _login(email: str) -> tuple[dict[str, str], dict]:
-    res = client.post("/api/v1/auth/login", json={"email": email, "password": DEMO_PASSWORD})
-    assert res.status_code == 200, res.text
-    body = res.json()
-    return {"Authorization": f"Bearer {body['access_token']}"}, body["user"]
-
-
-def test_goals_reviews_and_feedback_permissions():
-    admin_headers, marcus = _login("marcus.vance@enterprise-hrm.local")
-    manager_headers, sarah = _login("sarah.chen@enterprise-hrm.local")
-    employee_headers, alex = _login("alex.rivera@enterprise-hrm.local")
+def test_goals_reviews_and_feedback_permissions(talent_demo_module):
+    client = talent_demo_module.client
+    admin_headers, marcus = talent_demo_module.login("marcus.vance@enterprise-hrm.local")
+    manager_headers, sarah = talent_demo_module.login("sarah.chen@enterprise-hrm.local")
+    employee_headers, alex = talent_demo_module.login("alex.rivera@enterprise-hrm.local")
     period = "2026-H1"
 
     alex_goal = client.post(

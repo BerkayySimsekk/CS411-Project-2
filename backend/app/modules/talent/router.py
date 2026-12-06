@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.modules.auth.models import User
+from app.modules.talent.assessment_router import router as assessment_router
 from app.modules.talent.ats_schemas import (
     CandidateCreate,
     CandidateOut,
@@ -38,6 +39,8 @@ from app.modules.talent.ats_service import (
     update_candidate,
     update_requisition_status,
 )
+from app.modules.talent.career_paths import router as career_paths_router
+from app.modules.talent.certificate_router import router as certificate_router
 from app.modules.talent.checklist_schemas import ChecklistOut, ChecklistPage
 from app.modules.talent.checklist_service import (
     complete_offboarding_item,
@@ -48,6 +51,16 @@ from app.modules.talent.checklist_service import (
     list_onboarding_checklists,
     register_checklist_event_subscribers,
 )
+from app.modules.talent.course_authoring_router import router as course_authoring_router
+from app.modules.talent.learning_schemas import CourseDetailsUpdate, EmployeeLearningProfile, EnrollmentCreate, LearningCourse, LearningEnrollment
+from app.modules.talent.learning_service import (
+    enroll_employee,
+    get_employee_learning_profile,
+    list_enrollments,
+    list_learning_courses,
+    update_course_details,
+)
+from app.modules.talent.nine_box import router as nine_box_router
 from app.modules.talent.performance_schemas import (
     DEFAULT_PERIOD,
     FeedbackCreate,
@@ -79,11 +92,64 @@ from app.modules.talent.performance_service import (
 from app.modules.talent.schema_guard import ensure_talent_ats_schema
 from app.modules.talent.schemas import ModuleStarterSummaryOut
 from app.modules.talent.service import get_talent_starter_summary
+from app.modules.talent.succession_router import router as succession_router
 
 ensure_talent_ats_schema()
 register_checklist_event_subscribers()
 
 router = APIRouter(prefix="/talent", tags=["Module 2: Talent & Development (Person 2)"])
+router.include_router(assessment_router)
+router.include_router(certificate_router)
+router.include_router(course_authoring_router)
+router.include_router(nine_box_router)
+router.include_router(career_paths_router)
+router.include_router(succession_router)
+
+
+@router.get("/learning/courses", response_model=list[LearningCourse])
+def read_learning_courses(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[LearningCourse]:
+    return list_learning_courses(db, current_user)
+
+
+@router.get("/learning/employees/{employee_id}/skill-gaps", response_model=EmployeeLearningProfile)
+def read_employee_skill_gaps(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> EmployeeLearningProfile:
+    return get_employee_learning_profile(db, current_user, employee_id)
+
+
+@router.put("/learning/courses/{course_id}/details", response_model=LearningCourse)
+def put_learning_course_details(
+    course_id: int,
+    payload: CourseDetailsUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> LearningCourse:
+    return update_course_details(db, current_user, course_id, payload)
+
+
+@router.get("/learning/employees/{employee_id}/enrollments", response_model=list[LearningEnrollment])
+def read_learning_enrollments(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[LearningEnrollment]:
+    return list_enrollments(db, current_user, employee_id)
+
+
+@router.post("/learning/employees/{employee_id}/enrollments", response_model=LearningEnrollment, status_code=201)
+def post_learning_enrollment(
+    employee_id: int,
+    payload: EnrollmentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> LearningEnrollment:
+    return enroll_employee(db, current_user, employee_id, payload.course_id)
 
 
 @router.get("/starter-summary", response_model=ModuleStarterSummaryOut)

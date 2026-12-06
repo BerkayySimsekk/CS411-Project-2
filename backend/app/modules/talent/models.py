@@ -15,7 +15,7 @@ TEAM CONTRACT:
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -66,6 +66,18 @@ class TrainingCourse(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
+class CoursePublication(Base):
+    __tablename__ = "course_publications"
+
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("training_courses.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_note: Mapped[str | None] = mapped_column(Text)
+
+
 class TrainingCourseSkill(Base):
     __tablename__ = "training_course_skills"
 
@@ -73,6 +85,109 @@ class TrainingCourseSkill(Base):
         ForeignKey("training_courses.id", ondelete="CASCADE"), primary_key=True
     )
     skill_id: Mapped[int] = mapped_column(ForeignKey("skills.id"), primary_key=True)
+
+
+class TrainingCourseDetails(Base):
+    __tablename__ = "training_course_details"
+
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("training_courses.id", ondelete="CASCADE"), primary_key=True
+    )
+    department_id: Mapped[int | None] = mapped_column(
+        ForeignKey("departments.id", ondelete="SET NULL"), index=True
+    )
+    description: Mapped[str | None] = mapped_column(Text)
+    external_url: Mapped[str | None] = mapped_column(String(2048))
+
+
+class CourseEnrollment(Base):
+    __tablename__ = "course_enrollments"
+    __table_args__ = (UniqueConstraint("employee_id", "course_id", name="uq_course_enrollment_employee_course"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False)
+    course_id: Mapped[int] = mapped_column(ForeignKey("training_courses.id"), nullable=False)
+    enrolled_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    enrolled_on: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="ENROLLED", nullable=False)
+
+
+class CourseAssessment(Base):
+    __tablename__ = "course_assessments"
+    __table_args__ = (UniqueConstraint("course_id", "version", name="uq_course_assessment_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("training_courses.id"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    passing_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    questions: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AssessmentAttempt(Base):
+    __tablename__ = "assessment_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    enrollment_id: Mapped[int] = mapped_column(ForeignKey("course_enrollments.id"), nullable=False, index=True)
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("course_assessments.id"), nullable=False)
+    correct_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class CourseCertificatePolicy(Base):
+    __tablename__ = "course_certificate_policies"
+
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("training_courses.id", ondelete="CASCADE"), primary_key=True
+    )
+    issuer: Mapped[str] = mapped_column(String(160), nullable=False)
+
+
+class CompletionApproval(Base):
+    __tablename__ = "completion_approvals"
+    __table_args__ = (UniqueConstraint("certificate_reference", name="uq_completion_certificate_reference"),)
+
+    enrollment_id: Mapped[int] = mapped_column(ForeignKey("course_enrollments.id"), primary_key=True)
+    approved_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    approved_on: Mapped[date] = mapped_column(Date, nullable=False)
+    levels: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
+    certificate_reference: Mapped[str | None] = mapped_column(String(40))
+    certificate_issuer: Mapped[str | None] = mapped_column(String(160))
+    recipient_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    course_title: Mapped[str] = mapped_column(String(160), nullable=False)
+
+
+class CareerPath(Base):
+    __tablename__ = "career_paths"
+    __table_args__ = (
+        UniqueConstraint("source_position_id", "target_position_id", name="uq_career_path_positions"),
+        CheckConstraint("source_position_id <> target_position_id", name="ck_career_path_distinct_positions"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_position_id: Mapped[int] = mapped_column(ForeignKey("positions.id"), nullable=False)
+    target_position_id: Mapped[int] = mapped_column(ForeignKey("positions.id"), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+
+
+class SuccessionPlan(Base):
+    __tablename__ = "succession_plans"
+
+    position_id: Mapped[int] = mapped_column(ForeignKey("positions.id"), primary_key=True)
+    created_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class SuccessionCandidate(Base):
+    __tablename__ = "succession_candidates"
+    __table_args__ = (UniqueConstraint("position_id", "priority", name="uq_succession_position_priority"),)
+
+    position_id: Mapped[int] = mapped_column(ForeignKey("succession_plans.position_id", ondelete="CASCADE"), primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), primary_key=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False)
+    readiness: Mapped[str] = mapped_column(String(20), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
 
 
 class JobRequisition(Base):

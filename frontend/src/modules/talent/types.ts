@@ -219,3 +219,53 @@ export interface FeedbackPage {
   total: number;
   review_period: string;
 }
+
+export interface LearningSkill {
+  id: number;
+  name: string;
+}
+
+export interface LearningCourse {
+  id: number;
+  code: string;
+  title: string;
+  skills: LearningSkill[];
+  department_id: number | null;
+  department_name: string | null;
+  description: string | null;
+  external_url: string | null;
+  can_edit_assessment: boolean;
+  certificate_issuer: string | null;
+}
+
+export interface EmployeeLearningProfile {
+  position_title: string | null;
+  requirements: {
+    skill: LearningSkill;
+    required_level: number;
+    assessed_level: number | null;
+    last_assessed_date: string | null;
+    gap: number | null;
+    course_ids: number[];
+  }[];
+}
+
+
+export type CourseDetailsUpdate = Pick<LearningCourse, "department_id" | "description" | "external_url" | "certificate_issuer">;
+
+export interface LearningEnrollment {
+  id: number;
+  course_id: number;
+  course_title: string;
+  enrolled_on: string;
+  status: string;
+}
+
+
+export interface LearningCompletionReview {
+  can_approve: boolean;
+  approved_on: string | null;
+  skills: LearningSkill[];
+  levels: { skill_id: number; name: string; level: number }[];
+  certificate: { reference: string; issuer: string; issued_on: string } | null;
+}
