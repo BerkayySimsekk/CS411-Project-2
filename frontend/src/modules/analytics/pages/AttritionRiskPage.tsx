@@ -52,9 +52,7 @@ export function AttritionRiskPage() {
   return <HrView />;
 }
 
-// ---------------------------------------------------------------------------
 // Shared pieces
-// ---------------------------------------------------------------------------
 
 function Disclaimer({ text }: { text: string }) {
   return (
@@ -126,9 +124,7 @@ function Card({ title, subtitle, children, className = "" }: { title: string; su
   );
 }
 
-// ---------------------------------------------------------------------------
 // Manager view: department totals only
-// ---------------------------------------------------------------------------
 
 function ManagerView() {
   const { data, isLoading, error } = useQuery({
@@ -185,9 +181,7 @@ function PageHeader({ subtitle, right }: { subtitle: string; right?: ReactNode }
   );
 }
 
-// ---------------------------------------------------------------------------
 // HR view
-// ---------------------------------------------------------------------------
 
 function HrView() {
   const qc = useQueryClient();
@@ -346,9 +340,7 @@ function DriversList({ model }: { model: ModelInfo }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Risk table
-// ---------------------------------------------------------------------------
 
 function RiskTable({ data, onOpen }: { data: AttritionOverview; onOpen: (id: number) => void }) {
   const [dept, setDept] = useState<number | "">("");
@@ -497,9 +489,7 @@ function RiskTableRow({ row, onOpen }: { row: RiskRow; onOpen: (id: number) => v
   );
 }
 
-// ---------------------------------------------------------------------------
 // Detail drawer
-// ---------------------------------------------------------------------------
 
 function DetailDrawer({ employeeId, onClose }: { employeeId: number; onClose: () => void }) {
   const { data, isLoading, error } = useQuery({
@@ -624,9 +614,7 @@ function DetailDrawer({ employeeId, onClose }: { employeeId: number; onClose: ()
   );
 }
 
-// ---------------------------------------------------------------------------
 // Model info
-// ---------------------------------------------------------------------------
 
 function ModelInfoBox({ model }: { model: ModelInfo }) {
   return (

@@ -48,9 +48,7 @@ export function SkillsIntelligencePage() {
   return <OrgView />;
 }
 
-// ---------------------------------------------------------------------------
 // Shared pieces
-// ---------------------------------------------------------------------------
 
 function Header({ subtitle }: { subtitle: string }) {
   return (
@@ -132,9 +130,7 @@ function Failure({ error }: { error: unknown }) {
   return <div className="hrm-card p-6 text-sm font-bold text-[#B91C1C]">{(error as Error).message}</div>;
 }
 
-// ---------------------------------------------------------------------------
 // HR / manager view
-// ---------------------------------------------------------------------------
 
 function OrgView() {
   const { data, isLoading, error } = useQuery({
@@ -564,9 +560,7 @@ function LearnList({ person }: { person: PersonSkills }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Employee view: only their own data
-// ---------------------------------------------------------------------------
 
 function MySkillsView() {
   const { data, isLoading, error } = useQuery({

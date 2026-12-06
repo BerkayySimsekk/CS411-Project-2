@@ -17,10 +17,7 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# 3.2.1 HR Analytics Dashboard
-# Aggregates only: no employee names or ids leave this API (privacy requirement).
-# ---------------------------------------------------------------------------
+# 3.2.1 dashboard -> totals only, no names
 
 
 class DepartmentRef(BaseModel):
@@ -107,10 +104,7 @@ class DashboardOut(BaseModel):
     notes: list[str]
 
 
-# ---------------------------------------------------------------------------
-# 3.2.3 Employee Retention & Attrition Prediction
-# Personal rows (names, scores) are HR_ADMIN only; managers get DepartmentRiskSummary.
-# ---------------------------------------------------------------------------
+# 3.2.3 attrition -> names + scores HR only, managers get totals
 
 RiskLevel = Literal["HIGH", "MEDIUM", "LOW"]
 
@@ -216,10 +210,7 @@ class DepartmentRiskSummaryOut(BaseModel):
     disclaimer: str
 
 
-# ---------------------------------------------------------------------------
-# 3.2.2 Workforce Planning & Forecasting
-# Aggregates only. HR_ADMIN: all departments + targets. MANAGER: own department, read-only.
-# ---------------------------------------------------------------------------
+# 3.2.2 planning -> HR all depts, manager own dept
 
 
 class TargetIn(BaseModel):
@@ -349,10 +340,7 @@ class WorkforcePlanOut(BaseModel):
     backtest: BacktestOut | None
 
 
-# ---------------------------------------------------------------------------
-# 3.2.4 Skills & Talent Intelligence
-# HR: everything. MANAGER: own department. EMPLOYEE: only /skills/me (own roles & gaps).
-# ---------------------------------------------------------------------------
+# 3.2.4 skills -> HR all, manager own dept, employee only themselves
 
 
 class SkillGapOut(BaseModel):
@@ -488,10 +476,7 @@ class PersonSkillsOut(BaseModel):
     similar: list[PersonRef]  # HR/manager only; empty for self-view
 
 
-# ---------------------------------------------------------------------------
-# 3.2.5 Scenario Analysis & Decision Support (HR_ADMIN only)
-# Parameters are validated in scenario_service with plain-language 400 messages.
-# ---------------------------------------------------------------------------
+# 3.2.5 scenarios -> HR only, inputs checked in scenario_service
 
 
 class TurnoverChange(BaseModel):

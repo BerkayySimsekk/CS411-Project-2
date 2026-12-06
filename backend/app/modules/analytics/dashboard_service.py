@@ -1,19 +1,28 @@
+
 """
-3.2.1 HR Analytics Dashboard.
+Part 3.2.1 HR Analytics Dashboard
+-responsible for analyzing information, not managing the original employee records. It reads from the Core HR and Talent tables (Part 1-2).
+Dashboard estbalishes what happenened historically.
+Those questiones were covered and represented in the dashboard:
+- How many employees do we have?
+- How many people joined?
+- How many employees left?
+- What is the turnover rate?
+- What are the labor costs?
+- Which departments have the highest turnover?
 
-Reads Core HR and Talent tables (read-only) and returns aggregates for one period
-and, optionally, one department. Nothing here returns employee names or ids.
+event based historical reconstrcution
+- Retrieve the employee's employment events.
+- Sort them chronologically.
+- Select the latest event before the date being analyzed.
+- Determine whether the employee was employed on that date.
+- Determine which department the employee belonged to.
 
-Definitions used throughout:
-- Headcount on a day: employees whose latest HIRE/REHIRE/TERMINATION event on or
-  before that day is a hire. Events come from `job_history`, so a rehire does not
-  erase an earlier exit. ONBOARDING and ON_LEAVE employees count as employed.
-- Department on a day: the department of the employee's latest job_history row
-  on or before that day, so transfers and exits are counted where they happened.
-- Turnover: exits in the period / average month-end headcount in the period.
-- Absence rate: unplanned absence days (ABSENT attendance + approved SICK/UNPAID
-  leave, weekdays only) / scheduled weekdays (month-end headcount x weekdays).
-- Labor cost: gross pay + employer benefit cost from non-draft payroll records.
+Headcount: the number of people employed at a particular time.
+Turnover rate: how many employees leave relatie to the average workforce.
+New hires
+Labor cost, payroll records, gross pay, employer benefit cost
+avg performance rating
 """
 
 from __future__ import annotations
@@ -50,14 +59,27 @@ from app.modules.core_hr.models import (
 )
 from app.modules.talent.models import Candidate, JobRequisition, PerformanceReview
 
+# period buttons on the page. other value -> 12
 ALLOWED_MONTHS = (3, 6, 12, 24)
 
+# HIRE / REHIRE -> starts working
+# TERMINATION -> leaves
 _HIRE_KINDS = {"HIRE", "REHIRE"}
 _EXIT_KIND = "TERMINATION"
+
+# absence -> only sick + unpaid
+# holiday -> planned -> not counted
 _UNPLANNED_LEAVE = {LeaveType.SICK.value, LeaveType.UNPAID.value}
+
+# reason has one of these words -> company's decision
+# else -> person's own choice
+# "redundan" -> catches redundant + redundancy
 _INVOLUNTARY_WORDS = ("performance", "dismiss", "misconduct", "layoff", "redundan", "for cause")
+
+# auto note from Core HR -> not a real reason
 _AUTOMATED_NOTE = "automated history record"
 
+# funnel steps in order (rejected -> not a step)
 _FUNNEL = [
     (CandidateStage.APPLIED.value, "Applied"),
     (CandidateStage.SCREENING.value, "Screening"),
@@ -65,26 +87,33 @@ _FUNNEL = [
     (CandidateStage.OFFER.value, "Offer"),
     (CandidateStage.HIRED.value, "Hired"),
 ]
+# step -> number. APPLIED 0 ... HIRED 4
+# -> "got at least this far?"
 _STAGE_RANK = {stage: i for i, (stage, _label) in enumerate(_FUNNEL)}
 
 
-# ---------------------------------------------------------------------------
 # Date helpers
-# ---------------------------------------------------------------------------
 
 
+# move n months forward / back
+# date -> month count -> add -> back to date
+# (timedelta can't do months)
 def _add_months(first_of_month: date, delta: int) -> date:
     idx = first_of_month.year * 12 + (first_of_month.month - 1) + delta
     return date(idx // 12, idx % 12 + 1, 1)
 
 
+# last day of the month (28-31)
 def _month_last_day(first_of_month: date) -> date:
     return first_of_month.replace(day=calendar.monthrange(first_of_month.year, first_of_month.month)[1])
 
 
+# count Mon-Fri days between 2 dates
+# -> for absence (no weekends)
 def _weekdays(start: date, end: date) -> int:
     if end < start:
         return 0
+    # full weeks -> 5 each, leftover days -> check one by one
     days = (end - start).days + 1
     full_weeks, rest = divmod(days, 7)
     count = full_weeks * 5
@@ -94,11 +123,13 @@ def _weekdays(start: date, end: date) -> int:
     return count
 
 
+# a period, ex. 2026-01-01 -> 2026-12-05
 @dataclass(frozen=True)
 class _Window:
     start: date
     end: date
 
+    # 1st of each month in the period -> monthly chart
     def months(self) -> list[date]:
         out: list[date] = []
         cur = self.start.replace(day=1)
@@ -107,6 +138,8 @@ class _Window:
             cur = _add_months(cur, 1)
         return out
 
+    # month end, but max = period end
+    # this month not over -> today, not the 31st
     def month_end(self, first_of_month: date) -> date:
         return min(_month_last_day(first_of_month), self.end)
 
@@ -114,24 +147,27 @@ class _Window:
         return day is not None and self.start <= day <= self.end
 
 
-# ---------------------------------------------------------------------------
-# Employee timelines
-# ---------------------------------------------------------------------------
+# Timelines
 
 
+# 1 job_history row = 1 thing that happened to someone
 @dataclass
 class _Event:
     day: date
-    kind: str
+    kind: str  # HIRE, PROMOTION, TRANSFER, TERMINATION...
     department_id: int
     notes: str | None
 
 
+# person + all their events by date -> "timeline"
 @dataclass
 class _Person:
     employee: Employee
     events: list[_Event] = field(default_factory=list)
 
+    # working on that day? -> last hire / exit before it decides
+    # ex. hired 2024, left 2025, back 2026
+    #   -> 2025 = no, today = yes
     def employed_on(self, day: date) -> bool:
         employed = False
         for ev in self.events:
@@ -143,6 +179,8 @@ class _Person:
                 employed = False
         return employed
 
+    # dept on that day -> dept of the last event before it
+    # moved dept? -> old months keep the old dept
     def department_on(self, day: date) -> int | None:
         dept: int | None = None
         for ev in self.events:
@@ -152,9 +190,15 @@ class _Person:
         return dept
 
 
+# timeline for everyone -> used by the whole module
+# why job_history, not termination_date?
+# -> rehire clears termination_date -> old exit lost
+# -> job_history keeps it -> turnover stays right
 def _build_people(db: Session) -> list[_Person]:
+    # .unique() -> needed because of the join
     employees = db.scalars(select(Employee)).unique().all()
     people = {emp.id: _Person(employee=emp) for emp in employees}
+    # history rows by date -> give each to its person
     rows = db.scalars(select(JobHistory).order_by(JobHistory.effective_date, JobHistory.id)).all()
     for row in rows:
         person = people.get(row.employee_id)
@@ -164,25 +208,32 @@ def _build_people(db: Session) -> list[_Person]:
     for person in people.values():
         emp = person.employee
         kinds = {ev.kind for ev in person.events}
-        # Fallbacks for records created outside the normal Core HR flow.
+        # backup for records added outside Core HR
+        # no HIRE row -> make one from hire_date
         if not kinds & _HIRE_KINDS:
             first_dept = person.events[0].department_id if person.events else emp.department_id
             person.events.insert(0, _Event(emp.hire_date, "HIRE", first_dept, None))
+        # TERMINATED but no exit row -> add it
         if (
             emp.status == EmploymentStatus.TERMINATED.value
             and emp.termination_date is not None
             and not any(ev.kind == _EXIT_KIND and ev.day == emp.termination_date for ev in person.events)
         ):
             person.events.append(_Event(emp.termination_date, _EXIT_KIND, emp.department_id, None))
-        person.events.sort(key=lambda ev: ev.day)  # stable: keeps job_history id order within a day
+        person.events.sort(key=lambda ev: ev.day)  # same day -> keeps original order
     return list(people.values())
 
 
+# "PerformanceSeparation" -> "Performance separation"
 def _pretty_reason(raw: str) -> str:
     spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw.strip())
     return spaced[:1].upper() + spaced[1:].lower() if spaced else spaced
 
 
+# why did they leave?
+# 1. termination_reason (same date only)
+# 2. note on the exit row
+# 3. else -> "Not recorded"
 def _exit_reason(person: _Person, event: _Event) -> str:
     emp = person.employee
     if (
@@ -196,6 +247,7 @@ def _exit_reason(person: _Person, event: _Event) -> str:
     return "Not recorded"
 
 
+# voluntary / involuntary / unknown -> orange or gray on the chart
 def _reason_category(reason: str) -> str:
     low = reason.lower()
     if low == "not recorded":
@@ -205,9 +257,9 @@ def _reason_category(reason: str) -> str:
     return "voluntary"
 
 
-# ---------------------------------------------------------------------------
-# Data snapshot (loaded once per request; tables are small)
-# ---------------------------------------------------------------------------
+# Load data
+# load all once -> do the math in python
+# ok for ~150 people (huge company -> do it in SQL)
 
 
 @dataclass
@@ -231,10 +283,12 @@ def _load(db: Session, today: date) -> _Snapshot:
         departments=list(db.scalars(select(Department).order_by(Department.name)).all()),
         people=people,
         by_employee={p.employee.id: p for p in people},
+        # draft payroll -> not final -> skip
         payroll=list(db.scalars(select(PayrollRecord).where(PayrollRecord.status != "DRAFT")).all()),
         attendance_absent=list(
             db.scalars(select(AttendanceLog).where(AttendanceLog.status == "ABSENT")).all()
         ),
+        # approved only (pending / rejected -> didn't happen)
         unplanned_leave=list(
             db.scalars(
                 select(LeaveRequest).where(
@@ -249,9 +303,9 @@ def _load(db: Session, today: date) -> _Snapshot:
     )
 
 
-# ---------------------------------------------------------------------------
-# Metrics for one (window, department) slice
-# ---------------------------------------------------------------------------
+# Numbers for 1 dept or whole company
+# _Slice -> numbers for 1 dept (None -> whole company)
+# same code -> cards + dept table + company row
 
 
 class _Slice:
@@ -259,12 +313,16 @@ class _Slice:
         self.snap = snap
         self.dept_id = dept_id
 
+    # in this dept that day? (whole company -> always yes)
     def _in_dept(self, person: _Person, day: date) -> bool:
         return self.dept_id is None or person.department_on(day) == self.dept_id
 
+    # headcount -> people working that day
     def headcount(self, day: date) -> int:
         return sum(1 for p in self.snap.people if p.employed_on(day) and self._in_dept(p, day))
 
+    # hires or exits in the period
+    # dept -> the one on the event (where they really left from)
     def events(self, window: _Window, kinds: set[str]) -> list[tuple[_Person, _Event]]:
         out = []
         for p in self.snap.people:
@@ -274,17 +332,22 @@ class _Slice:
                         out.append((p, ev))
         return out
 
+    # avg of month-end headcounts -> for turnover
     def avg_headcount(self, window: _Window) -> float:
         points = [self.headcount(window.month_end(m)) for m in window.months()]
         return sum(points) / len(points) if points else 0.0
 
+    # turnover % = exits / avg headcount x 100
+    # ex. 13 / 122.7 -> 10.6%
     def turnover_pct(self, window: _Window) -> float | None:
         avg = self.avg_headcount(window)
         if avg <= 0:
-            return None
+            return None  # empty dept -> can't divide by 0
         return 100.0 * len(self.events(window, {_EXIT_KIND})) / avg
 
+    # absence % = days off sick/unpaid / days they should work
     def absence_rate_pct(self, window: _Window) -> float | None:
+        # should work -> people x weekdays, each month
         scheduled = 0
         for m in window.months():
             seg_start = max(m, window.start)
@@ -292,12 +355,15 @@ class _Slice:
             scheduled += self.headcount(seg_end) * _weekdays(seg_start, seg_end)
         if scheduled <= 0:
             return None
+        # days off (1) -> attendance marked ABSENT
         absent = 0
         for log in self.snap.attendance_absent:
             person = self.snap.by_employee.get(log.employee_id)
             if person and window.contains(log.work_date) and log.work_date.weekday() < 5:
                 if self._in_dept(person, log.work_date):
                     absent += 1
+        # days off (2) -> sick / unpaid leave
+        # only days inside the period, weekdays only
         for leave in self.snap.unplanned_leave:
             person = self.snap.by_employee.get(leave.employee_id)
             if person is None:
@@ -307,24 +373,28 @@ class _Slice:
                 absent += _weekdays(ov_start, ov_end)
         return 100.0 * absent / scheduled
 
+    # cost per month -> {"2026-09": 1312203, ...}
+    # cost = gross pay + company's benefit cost
     def labor_cost_by_month(self) -> dict[str, float]:
         totals: dict[str, float] = {}
         for rec in self.snap.payroll:
             person = self.snap.by_employee.get(rec.employee_id)
             if person is None:
                 continue
+            # "2026-09" -> date. broken -> skip
             try:
                 first = date(int(rec.pay_period[:4]), int(rec.pay_period[5:7]), 1)
             except (ValueError, IndexError):
                 continue
             if not self._in_dept(person, min(_month_last_day(first), self.snap.today)):
                 continue
+            # no gross_pay -> add the parts
             gross = rec.gross_pay if rec.gross_pay is not None else rec.base_pay + rec.overtime_pay + rec.bonus
             totals[rec.pay_period] = totals.get(rec.pay_period, 0.0) + gross + rec.employer_benefit_cost
         return totals
 
     def latest_labor_cost(self, window: _Window) -> tuple[str | None, float | None, str | None, float | None]:
-        """(latest month in window, its cost, the month before it with data, that cost)."""
+        # -> (last month, its cost, month before, its cost)
         costs = self.labor_cost_by_month()
         first_key, last_key = window.start.strftime("%Y-%m"), window.end.strftime("%Y-%m")
         in_window = sorted(k for k in costs if first_key <= k <= last_key)
@@ -335,6 +405,8 @@ class _Slice:
         prev = earlier[-1] if earlier else None
         return latest, costs[latest], prev, (costs[prev] if prev else None)
 
+    # avg rating for 1 review round (ex. "2026-H1")
+    # current staff only
     def rating(self, review_period: str, as_of: date) -> float | None:
         scores = []
         for r in self.snap.reviews:
@@ -346,9 +418,8 @@ class _Slice:
         return sum(scores) / len(scores) if scores else None
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
+# Main function
+# build_dashboard -> called by GET /analytics/dashboard
 
 
 def _round(value: float | None, digits: int = 1) -> float | None:
@@ -362,28 +433,36 @@ def _month_label(yyyy_mm: str) -> str:
 def build_dashboard(
     db: Session, months: int = 12, department_id: int | None = None, today: date | None = None
 ) -> DashboardOut:
+    # today can be given -> tests use a fixed date
     today = today or date.today()
     months = months if months in ALLOWED_MONTHS else 12
+
+    # period, ex. 12 mo on 5 Dec -> 1 Jan to 5 Dec
     current_first = today.replace(day=1)
     start = _add_months(current_first, -(months - 1))
     window = _Window(start, today)
+    # same length just before -> "vs previous" on the cards
     prev_window = _Window(_add_months(start, -months), start - timedelta(days=1))
 
     snap = _load(db, today)
+    # dept filter. unknown id -> whole company
     dept = next((d for d in snap.departments if d.id == department_id), None)
     sl = _Slice(snap, dept.id if dept else None)
     span = f"{months} mo"
     prev_label = f"vs previous {span}"
 
-    # --- KPIs -------------------------------------------------------------
+    # KPIs
+    # 6 cards -> value, old value, good / bad / neutral (color)
     hc_now = sl.headcount(today)
-    hc_start = sl.headcount(start - timedelta(days=1))
+    hc_start = sl.headcount(start - timedelta(days=1))  # day before the period
     hires = sl.events(window, _HIRE_KINDS)
     exits = sl.events(window, {_EXIT_KIND})
     prev_hires = sl.events(prev_window, _HIRE_KINDS)
 
+    # cost -> vs last month (only 3 months of payroll)
     cost_month, cost, cost_prev_month, cost_prev = sl.latest_labor_cost(window)
 
+    # newest review round vs the one before (only 1 exists)
     review_periods = sorted({r.review_period for r in snap.reviews})
     rating_now = sl.rating(review_periods[-1], today) if review_periods else None
     rating_prev = (
@@ -454,7 +533,8 @@ def build_dashboard(
         ),
     ]
 
-    # --- Monthly trend ----------------------------------------------------
+    # Monthly trend
+    # 1 point per month -> headcount, hires, exits, cost
     costs = sl.labor_cost_by_month()
     monthly: list[MonthPoint] = []
     for m in window.months():
@@ -470,7 +550,8 @@ def build_dashboard(
             )
         )
 
-    # --- Exit reasons -----------------------------------------------------
+    # Exit reasons
+    # exits per reason -> biggest first
     reason_counts: dict[str, int] = {}
     for person, ev in exits:
         reason = _exit_reason(person, ev)
@@ -480,7 +561,8 @@ def build_dashboard(
         key=lambda x: (-x.count, x.reason),
     )
 
-    # --- Recruitment --------------------------------------------------------
+    # Recruitment
+    # Ilayda's tables -> read only
     reqs = [r for r in snap.requisitions if dept is None or r.department_id == dept.id]
     req_ids = {r.id for r in reqs}
     applicants = [c for c in snap.candidates if c.requisition_id in req_ids and window.contains(c.applied_date)]
@@ -488,12 +570,14 @@ def build_dashboard(
         FunnelStage(
             stage=stage,
             label=label,
-            # Reached this stage or a later one. Rejected candidates have no stage
-            # history, so they only count as Applied.
+            # reached this step or later
+            # rejected -> only counts as Applied
             count=sum(1 for c in applicants if _STAGE_RANK.get(c.stage, -1) >= rank or rank == 0),
         )
         for rank, (stage, label) in enumerate(_FUNNEL)
     ]
+    # time to hire -> applied to hired (days)
+    # time to fill -> opened to closed (days)
     hired = [
         c
         for c in snap.candidates
@@ -514,7 +598,9 @@ def build_dashboard(
         ),
     )
 
-    # --- Department table (always all departments, so rows can be clicked) --
+    # Department table (always all departments, so rows can be clicked)
+    # each dept + 1 "All departments" row
+    # page -> dept vs company -> red / green
     def _row(dept_id: int | None, code: str, name: str) -> DepartmentRow:
         ds = _Slice(snap, dept_id)
         _m, d_cost, _pm, _pc = ds.latest_labor_cost(window)
@@ -534,7 +620,8 @@ def build_dashboard(
     rows = [_row(d.id, d.code, d.name) for d in snap.departments]
     company_row = _row(None, "ALL", "All departments")
 
-    # --- Data caveats shown under the page -----------------------------------
+    # Data caveats shown under the page
+    # data too thin -> note in the gray box
     notes: list[str] = []
     if len(costs) < len(monthly):
         notes.append(
@@ -567,8 +654,10 @@ def build_dashboard(
     )
 
 
+# Export CSV button
+# 1st column -> row type (kpi, monthly_..., exit_reason...)
+# totals only, no names (privacy)
 def dashboard_csv(dashboard: DashboardOut) -> str:
-    """Flatten the dashboard into one CSV with a section column. Aggregates only."""
     buf = io.StringIO()
     w = csv.writer(buf)
     scope = dashboard.department.name if dashboard.department else "All departments"
@@ -599,6 +688,7 @@ def dashboard_csv(dashboard: DashboardOut) -> str:
     return buf.getvalue()
 
 
+# number -> text. missing -> "", 128.0 -> "128"
 def _csv(value: float | int | None) -> str:
     if value is None:
         return ""

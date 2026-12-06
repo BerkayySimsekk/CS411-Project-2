@@ -1,30 +1,24 @@
 """
-3.2.2 Workforce Planning & Forecasting.
+3.2.2 -> how many people, hours, cost in the next 6-12 months
 
-Formula, per department d, month by month (fractions kept, rounded only for display):
+formula, each dept, month by month:
+    next month = this month + hires - (exit rate x this month)
 
-    headcount[t] = headcount[t-1] + hires_d - exit_rate_d * headcount[t-1]
+- hires -> avg hires per month, last 12 months
+- exit rate = company rate x dept risk
+    company rate -> from history -> HOW MANY leave
+    dept risk -> from the 3.2.3 model -> WHERE they leave
+- company = all depts added up -> always matches
+- low / high band -> exits and hires +-30%
+- hours = people x (work hours - holiday hours)
+    (attendance only 1 week -> can't use it)
+- cost = people x avg cost per person x (1 + raise)
+    (payroll only 3 months -> use salaries)
 
-- hires_d: average hires per month in the last LOOKBACK_MONTHS complete months.
-- exit_rate_d = company_rate * risk_multiplier_d
-    company_rate      = exits / month-start headcount over the lookback (history = HOW MANY)
-    risk_multiplier_d = department's average attrition score / company average
-                        (3.2.3 model = WHERE). The multipliers are weighted so that,
-                        at the start, department exits add up to company_rate * headcount.
-- The company forecast is the sum of the department forecasts, so they always add up.
-- Uncertainty band: exit rate AND hiring rate +/- UNCERTAINTY
-  (low = more exits and fewer hires, high = fewer exits and more hires).
-- Capacity = headcount x (contract hours per month - leave allowance hours per month).
-  Attendance history is one week long, so it is not used.
-- Cost = headcount x current average monthly cost per employee x (1 + raise %).
-  Payroll has only a few months, so the cost base is current salaries + employer benefits.
-
-Targets (HR objectives) per department:
-    growth needed  = target - current headcount
-    replacement    = expected exits on the way to the target
-    hires needed   = growth + replacement
-The constant monthly hiring h that reaches the target in T months solves
-    target = hc0 * (1-r)^T + h * (1 - (1-r)^T) / r
+targets (HR sets them):
+    growth = target - today
+    replace = people who leave on the way
+    hires needed = growth + replace
 """
 
 from __future__ import annotations
@@ -73,30 +67,26 @@ from app.modules.core_hr.models import (
 )
 from app.modules.talent.models import Candidate
 
-ALLOWED_HORIZONS = (6, 12)
-HISTORY_MONTHS = 24
-LOOKBACK_MONTHS = 12
-BACKTEST_MONTHS = 6
-UNCERTAINTY = 0.30
-LEAVE_DAYS_PER_YEAR = 20.0  # Core HR default annual leave allowance
+ALLOWED_HORIZONS = (6, 12)  # forecast 6 or 12 months
+HISTORY_MONTHS = 24  # past shown on the chart
+LOOKBACK_MONTHS = 12  # rates come from the last 12 months
+BACKTEST_MONTHS = 6  # hide 6 months to test
+UNCERTAINTY = 0.30  # +-30% for the band
+LEAVE_DAYS_PER_YEAR = 20.0  # Core HR default holiday
 DEFAULT_WEEKLY_HOURS = 40.0
-DEFAULT_TIME_TO_HIRE_DAYS = 30.0
+DEFAULT_TIME_TO_HIRE_DAYS = 30.0  # used when recruitment has too few hires
 MIN_HIRES_FOR_TIME_TO_HIRE = 3
 
 
-# ---------------------------------------------------------------------------
-# Pure forecasting maths (unit-tested directly)
-# ---------------------------------------------------------------------------
+# The math (tested on its own)
 
 
 def project(
     hc0: float, hires_per_month: float | list[float], exit_rate: float, months: int
 ) -> list[tuple[float, float]]:
-    """[(headcount at month end, exits in month)] for months 1..n.
-
-    `hires_per_month` is one number for every month, or one number per month
-    (used by 3.2.5 scenarios for freezes and one-off hiring pushes).
-    """
+    # the main formula, month by month
+    # -> [(people at month end, people who left), ...]
+    # hires -> 1 number for all months, or a list (scenarios: freeze -> 0)
     hires = hires_per_month if isinstance(hires_per_month, list) else [hires_per_month] * months
     out = []
     hc = hc0
@@ -107,6 +97,7 @@ def project(
     return out
 
 
+# result of hiring_plan()
 @dataclass(frozen=True)
 class HiringPlan:
     hires_per_month: float
@@ -116,7 +107,8 @@ class HiringPlan:
 
 
 def hiring_plan(hc0: float, target: float, exit_rate: float, months: int) -> HiringPlan:
-    """Constant monthly hiring that reaches `target` after `months` months."""
+    # same hires every month -> hit the target exactly on time
+    # math: target = start x (1-r)^T + h x (1 - (1-r)^T) / r  -> solve for h
     months = max(1, months)
     keep = (1.0 - exit_rate) ** months
     if exit_rate > 0:
@@ -126,9 +118,9 @@ def hiring_plan(hc0: float, target: float, exit_rate: float, months: int) -> Hir
     h = max(0.0, h)
     growth = target - hc0
     if h > 0:
-        replacement = h * months - growth  # exits along the planned path
+        replacement = h * months - growth  # people who leave on the way
     else:
-        replacement = hc0 * (1.0 - keep)  # shrinking through attrition only
+        replacement = hc0 * (1.0 - keep)  # target lower -> just let people leave
     hires_needed = max(0, round(growth + replacement)) if h > 0 else 0
     growth_hires = max(0, round(growth))
     return HiringPlan(
@@ -140,7 +132,8 @@ def hiring_plan(hc0: float, target: float, exit_rate: float, months: int) -> Hir
 
 
 def linear_trend(values: list[float], ahead: int) -> tuple[list[float], list[float]]:
-    """Least-squares line through `values`; returns (fitted, next `ahead` points)."""
+    # straight best-fit line -> continue it
+    # only for comparison on the chart
     n = len(values)
     if n == 0:
         return [], [0.0] * ahead
@@ -155,7 +148,8 @@ def linear_trend(values: list[float], ahead: int) -> tuple[list[float], list[flo
 def band(
     hc0: float, hires_per_month: float | list[float], exit_rate: float, months: int
 ) -> dict[str, list[tuple[float, float]]]:
-    """Expected, low and high projections. Low <= expected <= high for every month."""
+    # 3 lines: expected, low, high
+    # low -> more exits + fewer hires, high -> the opposite
     u = UNCERTAINTY
     hires = hires_per_month if isinstance(hires_per_month, list) else [hires_per_month] * months
     return {
@@ -165,20 +159,21 @@ def band(
     }
 
 
+# avg error in % -> "forecast was within X%"
 def mape(actual: list[float], forecast: list[float]) -> float:
     pairs = [(a, f) for a, f in zip(actual, forecast) if a]
     return 100.0 * sum(abs(f - a) / a for a, f in pairs) / len(pairs) if pairs else 0.0
 
 
-# ---------------------------------------------------------------------------
-# Inputs from Core HR / Talent / 3.2.3 (read-only)
-# ---------------------------------------------------------------------------
+# Inputs (only reading Core HR, Talent, 3.2.3)
 
 
+# months between 2 dates
 def _months_between(first: date, later: date) -> int:
     return (later.year - first.year) * 12 + (later.month - first.month)
 
 
+# everything 1 dept needs for the forecast
 @dataclass
 class _DeptInputs:
     dept: Department
@@ -194,26 +189,32 @@ class _DeptInputs:
     budget_source: str
 
 
+# all depts + company rate
 @dataclass
 class _Context:
     snap: _Snapshot
-    as_of: date  # last day of the last complete month
+    as_of: date  # last day of last full month (forecast starts after)
     first_forecast_month: date
     company_rate: float
     departments: list[_DeptInputs] = field(default_factory=list)
 
 
+# last 12 full months
 def _lookback(as_of: date, months: int = LOOKBACK_MONTHS) -> _Window:
     end_first = as_of.replace(day=1)
     return _Window(_add_months(end_first, -(months - 1)), as_of)
 
 
+# exit rate per month = exits / people at each month start
 def _rate(sl: _Slice, window: _Window) -> float:
     exits = len(sl.events(window, {_EXIT_KIND}))
     exposure = sum(sl.headcount(m - timedelta(days=1)) for m in window.months())
     return exits / exposure if exposure else 0.0
 
 
+# dept risk vs company (3.2.3 link)
+# dept avg score / company avg score
+# ex. HR x1.48 -> 48% more exits than average
 def _risk_multipliers(db: Session, snap: _Snapshot) -> dict[int, float]:
     scorer = _Scorer.build(db, latest_model(db), today=snap.today)
     scores: dict[int, list[float]] = {}
@@ -227,10 +228,11 @@ def _risk_multipliers(db: Session, snap: _Snapshot) -> dict[int, float]:
     return {d: (sum(v) / len(v)) / avg_all for d, v in scores.items() if v}
 
 
+# cost of 1 person per month
 @dataclass(frozen=True)
 class PersonCost:
-    salary_monthly: float  # annual contract salary / 12
-    benefits_monthly: float  # employer benefit cost
+    salary_monthly: float  # yearly salary / 12
+    benefits_monthly: float  # what the company pays for benefits
     weekly_hours: float
 
     @property
@@ -239,7 +241,7 @@ class PersonCost:
 
 
 def person_costs(db: Session, snap: _Snapshot) -> dict[int, PersonCost]:
-    """Monthly cost and contract hours for every current employee (also used by 3.2.5)."""
+    # cost + hours for everyone working now (3.2.5 uses it too)
     contracts = {
         c.employee_id: c
         for c in db.scalars(select(EmploymentContract).where(EmploymentContract.status == "ACTIVE")).all()
@@ -267,7 +269,7 @@ def person_costs(db: Session, snap: _Snapshot) -> dict[int, PersonCost]:
 
 
 def _cost_and_hours(db: Session, snap: _Snapshot) -> tuple[dict[int, float], dict[int, float]]:
-    """Current average monthly cost (salary/12 + employer benefits) and contract hours, per department."""
+    # avg cost + avg hours, per dept
     costs = person_costs(db, snap)
     cost: dict[int, list[float]] = {}
     hours: dict[int, list[float]] = {}
@@ -282,6 +284,8 @@ def _cost_and_hours(db: Session, snap: _Snapshot) -> tuple[dict[int, float], dic
     return {d: avg(v) for d, v in cost.items()}, {d: avg(v) for d, v in hours.items()}
 
 
+# collect all inputs for every dept
+# budget -> HR target if set, else Core HR yearly budget / 12
 def _context(db: Session, today: date) -> _Context:
     snap = _load_snapshot(db, today)
     as_of = today.replace(day=1) - timedelta(days=1)
@@ -320,6 +324,8 @@ def _context(db: Session, today: date) -> _Context:
     return ctx
 
 
+# how long hiring takes (Ilayda's data)
+# fewer than 3 hires -> use 30 days
 def _time_to_hire(db: Session) -> tuple[float, str]:
     hired = [
         (c.hired_date - c.applied_date).days
@@ -334,11 +340,10 @@ def _time_to_hire(db: Session) -> tuple[float, str]:
     )
 
 
-# ---------------------------------------------------------------------------
-# Plan
-# ---------------------------------------------------------------------------
+# The plan
 
 
+# target row -> API shape
 def _target_out(db: Session, t: WorkforceTarget) -> TargetOut:
     who = db.get(User, t.updated_by_user_id) if t.updated_by_user_id else None
     updated = t.updated_at if t.updated_at.tzinfo else t.updated_at.replace(tzinfo=timezone.utc)
@@ -353,6 +358,7 @@ def _target_out(db: Session, t: WorkforceTarget) -> TargetOut:
     )
 
 
+# which dept does this manager run?
 def _manager_department(db: Session, user: User, snap: _Snapshot) -> int:
     if user.employee_id:
         person = next((p for p in snap.people if p.employee.id == user.employee_id), None)
@@ -365,6 +371,8 @@ def _manager_department(db: Session, user: User, snap: _Snapshot) -> int:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account is not linked to a department.")
 
 
+# GET /workforce-plan -> everything on the page
+# HR -> all depts. manager -> only their dept
 def build_plan(
     db: Session,
     user: User,
@@ -388,13 +396,14 @@ def build_plan(
     scope_dept = scope[0].dept if department_id is not None else None
     tth_days, tth_source = _time_to_hire(db)
 
-    # --- Department projections (expected / low / high) -----------------------
+    # forecast each dept (expected / low / high)
     proj: dict[int, dict[str, list[tuple[float, float]]]] = {}
     for d in visible:
         proj[d.dept.id] = band(d.hc0, d.hires_per_month, d.exit_rate, months)
 
-    # --- Scope series -----------------------------------------------------------
+    # chart lines for the chosen dept / company
     sl_scope = _Slice(ctx.snap, department_id)
+    # past 24 months (real data)
     hist_months = [_add_months(ctx.as_of.replace(day=1), -(HISTORY_MONTHS - 1 - i)) for i in range(HISTORY_MONTHS)]
     history = []
     for m in hist_months:
@@ -410,13 +419,16 @@ def build_plan(
                 turnover_pct=round(100.0 * exits / start_hc, 2) if start_hc else None,
             )
         )
+    # simple trend line -> comparison only
     _fit, trend_ahead = linear_trend([h.headcount for h in history[-LOOKBACK_MONTHS:]], months)
 
+    # hours per person per month = work hours - holiday hours
     weekly = sum(d.weekly_hours * d.hc0 for d in scope) / max(1, sum(d.hc0 for d in scope)) if scope else DEFAULT_WEEKLY_HOURS
     std_hours = weekly * 52.0 / 12.0
     leave_hours = LEAVE_DAYS_PER_YEAR * (weekly / 5.0) / 12.0
     net_hours = std_hours - leave_hours
 
+    # future months = depts added up
     forecast: list[ForecastPoint] = []
     for i in range(months):
         month = _add_months(ctx.first_forecast_month, i)
@@ -447,7 +459,7 @@ def build_plan(
             )
         )
 
-    # --- Department rows ------------------------------------------------------------
+    # table rows (+ hiring plan if a target is set)
     rows: list[DepartmentPlan] = []
     for d in visible:
         p = proj[d.dept.id]
@@ -477,6 +489,7 @@ def build_plan(
             budget_source=d.budget_source,  # type: ignore[arg-type]
             over_budget=None if d.budget is None else end_cost > d.budget,
         )
+        # target set -> hires needed, gap, start recruiting date
         if d.target:
             t_first = date(int(d.target.target_month[:4]), int(d.target.target_month[5:7]), 1)
             months_to = _months_between(ctx.first_forecast_month, t_first) + 1
@@ -497,6 +510,7 @@ def build_plan(
     scope_rows = [r for r in rows if r.department_id in scope_ids]
     with_target = [r for r in scope_rows if r.hires_needed is not None]
     budget_end = forecast[-1].budget if forecast else None
+    # 4 cards at the top
     cards = PlanCards(
         current_headcount=sum(d.hc0 for d in scope),
         forecast_headcount=forecast[-1].headcount if forecast else 0,
@@ -510,7 +524,7 @@ def build_plan(
         over_budget=None if budget_end is None or not forecast else forecast[-1].cost > budget_end,
     )
 
-    # --- Assumptions ---------------------------------------------------------------------
+    # assumptions box
     hc_scope = sum(d.hc0 for d in scope) or 1
     scope_rate = sum(d.exit_rate * d.hc0 for d in scope) / hc_scope
     cost_now = sum(d.hc0 * d.cost_per_employee for d in scope)
@@ -522,6 +536,7 @@ def build_plan(
         (ev.day for p in ctx.snap.people for ev in p.events if ev.kind in _HIRE_KINDS and ev.day <= ctx.as_of),
         default=None,
     )
+    # honest notes about the data
     notes = [
         "History = how many leave: the exit rate comes from the last 12 complete months. "
         "Attrition model (3.2.3) = where: departments with riskier people get a larger share of the exits.",
@@ -530,6 +545,7 @@ def build_plan(
         f"Payroll exists for {payroll_months} month(s), so cost uses current salaries plus employer benefit cost.",
         "No seasonality: hires and exits are spread evenly over the months.",
     ]
+    # no hires lately -> say why the rate still has hires
     if last_hire and _months_between(last_hire, ctx.as_of) >= 2:
         notes.append(
             f"The last recorded hire was on {last_hire.isoformat()}, so the recent months show no hires; "
@@ -566,7 +582,8 @@ def build_plan(
 
 
 def _backtest(snap: _Snapshot, department_id: int | None, as_of: date) -> BacktestOut | None:
-    """Hide the last BACKTEST_MONTHS months, forecast them from older data, compare."""
+    # test: hide last 6 months -> forecast them -> compare with real
+    # no model split here (model already saw those months)
     sl = _Slice(snap, department_id)
     cutoff = _month_last_day(_add_months(as_of.replace(day=1), -BACKTEST_MONTHS))
     lookback = _lookback(cutoff)
@@ -609,11 +626,11 @@ def _backtest(snap: _Snapshot, department_id: int | None, as_of: date) -> Backte
     )
 
 
-# ---------------------------------------------------------------------------
 # Targets (HR only)
-# ---------------------------------------------------------------------------
 
 
+# save / update a dept target
+# month must be from now to 3 years ahead
 def save_target(db: Session, user: User, department_id: int, payload: TargetIn) -> TargetOut:
     if db.get(Department, department_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
@@ -639,6 +656,7 @@ def save_target(db: Session, user: User, department_id: int, payload: TargetIn) 
     return _target_out(db, t)
 
 
+# remove a dept target
 def delete_target(db: Session, department_id: int) -> None:
     t = db.scalars(select(WorkforceTarget).where(WorkforceTarget.department_id == department_id)).first()
     if t is None:

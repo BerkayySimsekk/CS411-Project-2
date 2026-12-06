@@ -1,12 +1,6 @@
 """
-Module 3 (Person 3) Service Layer — Lightweight Statistical & Rule-Based Analytics.
-
-TODO (Person 3): Implement analytics & intelligence engines here:
-  - 3.2.1 HR Analytics Dashboard (Headcount, turnover, absenteeism, recruitment funnel, labor cost)
-  - 3.2.2 Workforce Planning & Forecasting (Growth % + historical attrition projections)
-  - 3.2.3 Employee Retention & Attrition Prediction (Weighted rule-based risk score + top drivers)
-  - 3.2.4 Skills & Talent Intelligence (Org competency heatmap, skill gap matrix, role-fit ranking)
-  - 3.2.5 Scenario Analysis & Decision Support ("What-If" headcount/compensation/restructure simulator)
+Analytics Overview page -> a few numbers + list of the 5 features
+(also used by the module card on the home page)
 """
 
 from sqlalchemy import func, select
@@ -64,49 +58,49 @@ def get_analytics_starter_summary(db: Session) -> ModuleStarterSummaryOut:
             StarterMetric(
                 label="Historical Turnover",
                 value=f"{turnover_pct:.1f}% ({terminated_count} exits)",
-                hint="24-month seeded cohort ready for attrition modeling",
+                hint="all exits / everyone ever hired",
             ),
             StarterMetric(
                 label="Monthly Base Payroll",
                 value=f"${monthly_payroll_run_rate:,.0f}",
-                hint="Baseline labor cost for forecasting & simulations",
+                hint="current salaries / 12",
             ),
             StarterMetric(
                 label="Avg Performance Rating",
                 value=f"{avg_perf:.2f} / 5.0",
-                hint="Aggregated across seeded appraisal records",
+                hint="all reviews, scale 1-5",
             ),
             StarterMetric(
                 label="Saved What-If Scenarios",
                 value=str(saved_scenarios),
-                hint="Stored in saved_scenarios table",
+                hint="from Scenario Analysis",
             ),
         ],
         roadmap=[
             RoadmapTaskItem(
                 spec_id="3.2.1",
                 title="HR Analytics Dashboard",
-                summary="KPIs & Recharts trends for headcount, turnover, absenteeism, ATS velocity, and labor costs.",
+                summary="Headcount, turnover, hires & exits, why people leave, recruitment funnel, labor cost.",
             ),
             RoadmapTaskItem(
                 spec_id="3.2.2",
                 title="Workforce Planning & Forecasting",
-                summary="Statistical staffing, capacity, and budget projections from growth targets & historical data.",
+                summary="People, work hours and cost for the next 6-12 months, with HR targets and budget.",
             ),
             RoadmapTaskItem(
                 spec_id="3.2.3",
                 title="Employee Retention & Attrition Prediction",
-                summary="Explainable weighted risk scoring engine surfacing high-risk employees and key drivers.",
+                summary="Who may leave, the main reasons, and what HR can do about it.",
             ),
             RoadmapTaskItem(
                 spec_id="3.2.4",
                 title="Skills & Talent Intelligence",
-                summary="Organization competency heatmaps, skill gap matrices, and internal role-fit matching.",
+                summary="Skills we have and miss, best internal people for each role, what to learn next.",
             ),
             RoadmapTaskItem(
                 spec_id="3.2.5",
                 title="Scenario Analysis & Decision Support",
-                summary="Interactive What-If simulator comparing baseline vs restructuring/hiring/pay scenarios.",
+                summary="Try hiring, pay and restructuring plans and compare them before deciding.",
             ),
         ],
     )

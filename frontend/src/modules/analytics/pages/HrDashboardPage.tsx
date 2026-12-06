@@ -39,9 +39,7 @@ const BAD_TEXT = "#B91C1C";
 
 const PERIODS = [3, 6, 12, 24] as const;
 
-// ---------------------------------------------------------------------------
 // Formatting
-// ---------------------------------------------------------------------------
 
 const money = (v: number) =>
   new Intl.NumberFormat("en-US", {
@@ -95,9 +93,7 @@ const monthShort = (yyyyMm: string) => {
 const longDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" });
 
-// ---------------------------------------------------------------------------
 // Page
-// ---------------------------------------------------------------------------
 
 export function HrDashboardPage() {
   const [params, setParams] = useSearchParams();
@@ -286,9 +282,7 @@ export function HrDashboardPage() {
   );
 }
 
-// ---------------------------------------------------------------------------
 // KPI card: label, big number, comparison
-// ---------------------------------------------------------------------------
 
 function KpiCard({ kpi }: { kpi: Kpi }) {
   const delta = formatDelta(kpi);
@@ -333,9 +327,7 @@ function KpiCard({ kpi }: { kpi: Kpi }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Charts
-// ---------------------------------------------------------------------------
 
 function ChartCard({
   title,
@@ -525,9 +517,7 @@ function LaborCostChart({ data }: { data: MonthPoint[] }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Department table: exact numbers, colored against the company figure
-// ---------------------------------------------------------------------------
 
 type Judge = "good" | "bad" | null;
 

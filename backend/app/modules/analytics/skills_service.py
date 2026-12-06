@@ -1,22 +1,20 @@
 """
-3.2.4 Skills & Talent Intelligence.
+3.2.4 -> what skills we have, what's missing, who fits which job
 
-Data (read-only): Talent's `skills`, `position_skills` (required skills + level 1-5 per
-role) and `employee_skills` (skill + level 1-5 per person); Core HR positions and
-departments; open job requisitions; 3.2.3 attrition risk levels (HR only).
+reads (only reading):
+- Ilayda -> skills, skills per role (+ level 1-5), skills per person (+ level 1-5)
+- Berkay -> roles, depts
+- 3.2.3 -> risk level (HR only)
 
-1. Skill names are cleaned through one standard list with aliases ("python", "Python 3"
-   -> "Python"), so duplicates merge into one skill everywhere.
-2. Match % (person <-> role), same idea as Talent's CV screening (skills found / skills
-   required) with two refinements:
-     - required skills weigh REQUIRED_WEIGHT, nice-to-have skills NICE_WEIGHT;
-     - levels give partial points: credit = min(level held / level needed, 1).
-   Nice-to-have skills are not in the data, so they are derived here: skills that at
-   least half of the role's department uses but the role does not require.
-3. Gaps per skill: demand = approved seats in roles that require it; supply = current
-   people at or above the lowest required level; gap = demand - supply.
-4. Single-expert skills: held by exactly one current person. Critical when that person
-   is High attrition risk (3.2.3).
+1. clean names -> "python", "Python 3" -> "Python"
+2. match % (person <-> role)
+   -> like Ilayda's CV match + 2 extras:
+   - must-have skill -> counts x2, nice-to-have -> x1
+   - lower level -> part points (level 2 of 4 -> half)
+   nice-to-have not in the data -> skills half the dept uses
+3. gap = seats that need it - people who have it
+4. only 1 person has a skill -> warning
+   + that person may leave (high risk) -> red warning
 """
 
 from __future__ import annotations
@@ -56,25 +54,23 @@ from app.modules.auth.models import User
 from app.modules.core_hr.models import Department, Employee, Position
 from app.modules.talent.models import EmployeeSkill, JobRequisition, PositionSkill, Skill
 
-REQUIRED_WEIGHT = 2.0
-NICE_WEIGHT = 1.0
-NICE_TO_HAVE_SHARE = 0.5  # used by at least half of the department
+REQUIRED_WEIGHT = 2.0  # must-have -> x2
+NICE_WEIGHT = 1.0  # nice-to-have -> x1
+NICE_TO_HAVE_SHARE = 0.5  # half the dept uses it -> nice-to-have
 NICE_TO_HAVE_LEVEL = 3
 DEFAULT_REQUIRED_LEVEL = 3
-EXPERT_LEVEL = 4
-STRONG_MATCH = 80.0
+EXPERT_LEVEL = 4  # 4-5 -> expert
+STRONG_MATCH = 80.0  # 80%+ -> strong match
 TOP_MATCHES = 5
-LEARN_FROM_SCORE = 50.0  # only suggest learning for roles that are realistically within reach
-# Internal mobility = same level or a step up, never a step down.
+LEARN_FROM_SCORE = 50.0  # under 50% -> role too far, no learning tips
+# role levels -> only same level or higher (no step down)
 LEVEL_RANK = {"JUNIOR": 0, "MID": 1, "SENIOR": 2, "MGR": 3, "EXEC": 4}
 
 
-# ---------------------------------------------------------------------------
-# 1. Skill name cleanup
-# ---------------------------------------------------------------------------
+# 1. Clean skill names
 
 STANDARD_SKILLS: dict[str, tuple[str, list[str]]] = {
-    # canonical name: (category, aliases)
+    # real name: (group, other spellings)
     "Python": ("Technical", ["py", "python programming"]),
     "TypeScript & React": ("Technical", ["typescript", "react", "reactjs", "react js", "ts", "typescript and react"]),
     "SQL & Data Modeling": ("Technical", ["sql", "data modeling", "data modelling", "postgresql", "postgres", "mysql"]),
@@ -94,13 +90,16 @@ STANDARD_SKILLS: dict[str, tuple[str, list[str]]] = {
 }
 
 
+# name -> simple key: small letters, no symbols, no version
+# ex. "Python 3.11" -> "python", "TypeScript & React" -> "typescript and react"
 def _key(name: str) -> str:
     k = name.lower().replace("&", " and ")
     k = re.sub(r"[^a-z0-9+#]+", " ", k).strip()
-    k = re.sub(r"(?<=[a-z])\s*\d+(\s\d+)*$", "", k).strip()  # "python 3", "python3.11" -> "python"
+    k = re.sub(r"(?<=[a-z])\s*\d+(\s\d+)*$", "", k).strip()  # drop the version number
     return re.sub(r"\s+", " ", k)
 
 
+# every spelling -> real name (1 lookup table)
 _ALIASES: dict[str, str] = {}
 for _canon, (_cat, _aliases) in STANDARD_SKILLS.items():
     _ALIASES[_key(_canon)] = _canon
@@ -109,23 +108,27 @@ for _canon, (_cat, _aliases) in STANDARD_SKILLS.items():
 
 
 def canonical_skill(name: str) -> str:
-    """Map any spelling to one standard skill name; unknown skills keep a tidy version of their name."""
+    # any spelling -> real name
+    # unknown skill -> keep it, just tidy
     k = _key(name)
     if k in _ALIASES:
         return _ALIASES[k]
     return " ".join(w.capitalize() if w.islower() else w for w in name.strip().split()) or name
 
 
+# skill -> group (Technical, HR, ...)
 def skill_category(name: str, fallback: str | None = None) -> str:
     entry = STANDARD_SKILLS.get(canonical_skill(name))
     return entry[0] if entry else (fallback or "Other")
 
 
-# ---------------------------------------------------------------------------
-# 2. Matching and 3. gaps (pure functions, unit-tested)
-# ---------------------------------------------------------------------------
+# 2. Match + 3. gaps (tested on their own)
 
 
+# match % for 1 person + 1 role
+# each skill -> level they have / level needed (max 1)
+# must-have x2, nice x1 -> add up -> %
+# also -> list of missing skills (must-have first)
 def match_score(required: dict[str, int], nice: dict[str, int], have: dict[str, int]) -> MatchOut:
     total = 0.0
     earned = 0.0
@@ -142,17 +145,19 @@ def match_score(required: dict[str, int], nice: dict[str, int], have: dict[str, 
 
 
 def skill_gaps(demand: dict[str, int], supply: dict[str, int]) -> list[tuple[str, int, int, int]]:
-    """[(skill, demand, supply, gap)] sorted by biggest gap first."""
+    # gap = need - have, biggest first
     names = set(demand) | set(supply)
     rows = [(s, demand.get(s, 0), supply.get(s, 0), demand.get(s, 0) - supply.get(s, 0)) for s in names]
     return sorted(rows, key=lambda r: (-r[3], -r[1], r[0]))
 
 
 def single_expert_skills(holders: dict[str, list[int]]) -> dict[str, int]:
-    """{skill: employee_id} for skills held by exactly one person."""
+    # skills only 1 person has -> {skill: who}
     return {s: ids[0] for s, ids in holders.items() if len(ids) == 1}
 
 
+# how alike 2 people's skills are (0-1)
+# -> "similar colleagues" list
 def cosine(a: dict[str, int], b: dict[str, int]) -> float:
     dot = sum(v * b.get(k, 0) for k, v in a.items())
     na = math.sqrt(sum(v * v for v in a.values()))
@@ -160,11 +165,10 @@ def cosine(a: dict[str, int], b: dict[str, int]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
-# ---------------------------------------------------------------------------
-# Data
-# ---------------------------------------------------------------------------
+# Load data
 
 
+# 1 role + must-have skills + nice-to-have skills
 @dataclass
 class _Role:
     position: Position
@@ -182,17 +186,19 @@ class _Role:
         )
 
 
+# everything read from the db
 @dataclass
 class _Data:
     today: date
     departments: dict[int, Department]
     roles: dict[int, _Role]
-    staff: list[_Person]  # current employees
-    dept_of: dict[int, int]  # employee -> department today
-    skills_of: dict[int, dict[str, int]]  # employee -> {skill: level}
+    staff: list[_Person]  # people working now
+    dept_of: dict[int, int]  # person -> dept today
+    skills_of: dict[int, dict[str, int]]  # person -> {skill: level}
     categories: dict[str, str]
     open_reqs: list[JobRequisition]
 
+    # person -> name, dept, role (for the page)
     def person_ref(self, p: _Person) -> PersonRef:
         emp = p.employee
         role = self.roles.get(emp.position_id)
@@ -206,6 +212,8 @@ class _Data:
         )
 
 
+# read everything once
+# all skill names go through canonical_skill()
 def _load(db: Session, today: date) -> _Data:
     departments = {d.id: d for d in db.scalars(select(Department)).all()}
     skill_rows = db.scalars(select(Skill)).all()
@@ -234,7 +242,7 @@ def _load(db: Session, today: date) -> _Data:
         if role and name:
             role.required[name] = max(role.required.get(name, 0), ps.required_level or DEFAULT_REQUIRED_LEVEL)
 
-    # Nice-to-have: commonly used in the role's department, but not required by the role.
+    # nice-to-have -> half the dept has it, but the role doesn't need it
     for dept_id in departments:
         members = [i for i, d in dept_of.items() if d == dept_id]
         if not members:
@@ -252,11 +260,10 @@ def _load(db: Session, today: date) -> _Data:
     return _Data(today, departments, roles, people, dept_of, skills_of, categories, open_reqs)
 
 
-# ---------------------------------------------------------------------------
-# Access scope
-# ---------------------------------------------------------------------------
+# Who sees what
 
 
+# which dept does this manager run?
 def _manager_dept(db: Session, user: User, data: _Data) -> int:
     if user.employee_id and user.employee_id in data.dept_of:
         return data.dept_of[user.employee_id]
@@ -267,7 +274,7 @@ def _manager_dept(db: Session, user: User, data: _Data) -> int:
 
 
 def _scope(db: Session, user: User, data: _Data) -> int | None:
-    """None = whole company (HR); otherwise the manager's department."""
+    # HR -> None (whole company), manager -> their dept, employee -> blocked
     if user.role == Role.HR_ADMIN.value:
         return None
     if user.role == Role.MANAGER.value:
@@ -275,6 +282,7 @@ def _scope(db: Session, user: User, data: _Data) -> int | None:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions.")
 
 
+# person -> HIGH / MEDIUM / LOW from 3.2.3 (HR only)
 def _risk_levels(db: Session) -> dict[int, str]:
     from app.modules.analytics.attrition_service import _Scorer, latest_model
 
@@ -282,38 +290,40 @@ def _risk_levels(db: Session) -> dict[int, str]:
     return {p.employee.id: scorer.row(p, f).level for p, f in scorer.current()}
 
 
-# ---------------------------------------------------------------------------
-# Overview
-# ---------------------------------------------------------------------------
+# Main page
 
 
+# role level -> number (MID 1, SENIOR 2...)
 def _rank(level: str | None) -> int:
     return LEVEL_RANK.get((level or "").upper(), 1)
 
 
+# same level or higher? (manager -> engineer = step down = no)
 def _is_move_up_or_across(data: _Data, current_position_id: int, role: _Role) -> bool:
     current = data.roles.get(current_position_id)
     return current is None or _rank(current.position.level) <= _rank(role.position.level)
 
 
 def _depth(role: _Role, have: dict[str, int]) -> float:
-    """Average level held on the role's skills: breaks ties between equal match %."""
+    # avg level on the role's skills -> who wins a tie
     skills = [*role.required, *role.nice]
     return sum(have.get(s, 0) for s in skills) / len(skills) if skills else 0.0
 
 
+# best people for a role, best first
 def _ranked_for_role(data: _Data, role: _Role, people: list[_Person]) -> list[RoleMatchRow]:
     scored = []
     for p in people:
         emp = p.employee
         if emp.position_id == role.position.id or not _is_move_up_or_across(data, emp.position_id, role):
-            continue  # internal mobility: not already in the role, and never a step down
+            continue  # already in it / step down -> skip
         have = data.skills_of.get(emp.id, {})
         scored.append((match_score(role.required, role.nice, have), _depth(role, have), p))
     scored.sort(key=lambda t: (-t[0].score, -t[1], t[2].employee.last_name, t[2].employee.first_name))
     return [RoleMatchRow(person=data.person_ref(p), match=m) for m, _d, p in scored]
 
 
+# GET /skills -> the whole page (HR all, manager their dept)
 def overview(db: Session, user: User, today: date | None = None) -> SkillsOverviewOut:
     data = _load(db, today or date.today())
     dept_id = _scope(db, user, data)
@@ -321,7 +331,9 @@ def overview(db: Session, user: User, today: date | None = None) -> SkillsOvervi
     staff = [p for p in data.staff if dept_id is None or data.dept_of[p.employee.id] == dept_id]
     roles = [r for r in data.roles.values() if dept_id is None or r.department.id == dept_id]
 
-    # Demand, supply, gaps
+    # need vs have -> gaps
+    # need = seats in roles that need the skill
+    # have = people at the needed level or higher
     demand: dict[str, int] = {}
     min_level: dict[str, int] = {}
     for r in roles:
@@ -360,7 +372,7 @@ def overview(db: Session, user: User, today: date | None = None) -> SkillsOvervi
         for s, d, sup, g in skill_gaps(demand, supply)
     ]
 
-    # Single experts and expertise at risk (attrition link, HR only)
+    # only-1-person skills + experts who may leave (HR only)
     risk = _risk_levels(db) if is_hr else {}
     by_id = {p.employee.id: p for p in staff}
     singles = []
@@ -392,7 +404,8 @@ def overview(db: Session, user: User, today: date | None = None) -> SkillsOvervi
                 )
         expertise_risk.sort(key=lambda e: (-e.high_risk_experts / e.experts, e.experts_left_if_they_leave))
 
-    # Heatmap + coverage
+    # heatmap -> dept x skill, % of people who have it
+    # coverage -> avg match of people to their own role
     skill_names = sorted({*holders, *demand}, key=lambda s: (data.categories.get(s, "Other"), s))
     heat = []
     for d in sorted(data.departments.values(), key=lambda x: x.name):
@@ -425,7 +438,7 @@ def overview(db: Session, user: User, today: date | None = None) -> SkillsOvervi
             )
         )
 
-    # Open jobs: internal people first
+    # open jobs -> look inside the company first
     jobs = []
     for req in data.open_reqs:
         role = data.roles.get(req.position_id)
@@ -476,6 +489,7 @@ def overview(db: Session, user: User, today: date | None = None) -> SkillsOvervi
     )
 
 
+# GET /skills/roles/{id} -> top 5 people for that role
 def role_matches(db: Session, user: User, position_id: int, today: date | None = None) -> RoleMatchesOut:
     data = _load(db, today or date.today())
     dept_id = _scope(db, user, data)
@@ -491,11 +505,10 @@ def role_matches(db: Session, user: User, position_id: int, today: date | None =
     )
 
 
-# ---------------------------------------------------------------------------
-# Person -> roles (HR / manager for their team; employees only for themselves)
-# ---------------------------------------------------------------------------
+# Person -> roles (HR, manager's team, or yourself)
 
 
+# 1 person -> their skills, best next roles, what to learn
 def _person_view(data: _Data, person: _Person, with_similar: bool) -> PersonSkillsOut:
     emp = person.employee
     have = data.skills_of.get(emp.id, {})
@@ -513,7 +526,7 @@ def _person_view(data: _Data, person: _Person, with_similar: bool) -> PersonSkil
     learn: dict[str, LearnItem] = {}
     for f in best:
         if f.match.score < LEARN_FROM_SCORE:
-            continue
+            continue  # role too far -> no tips
         for m in f.match.missing:
             item = learn.setdefault(
                 m.skill, LearnItem(skill=m.skill, from_level=m.have_level, to_level=m.need_level, for_roles=[], course=None)
@@ -553,6 +566,7 @@ def _person_view(data: _Data, person: _Person, with_similar: bool) -> PersonSkil
     )
 
 
+# GET /skills/people/{id} (HR, or manager for own team)
 def person_skills(db: Session, user: User, employee_id: int, today: date | None = None) -> PersonSkillsOut:
     data = _load(db, today or date.today())
     dept_id = _scope(db, user, data)
@@ -567,6 +581,8 @@ def person_skills(db: Session, user: User, employee_id: int, today: date | None 
     return view
 
 
+# GET /skills/me -> employee sees only themselves
+# no "similar colleagues" -> no other people
 def my_skills(db: Session, user: User, today: date | None = None) -> PersonSkillsOut:
     data = _load(db, today or date.today())
     person = next((p for p in data.staff if p.employee.id == user.employee_id), None)

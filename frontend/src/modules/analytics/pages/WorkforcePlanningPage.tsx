@@ -177,9 +177,7 @@ export function WorkforcePlanningPage() {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Cards
-// ---------------------------------------------------------------------------
 
 function Card({ label, value, sub, tone }: { label: string; value: ReactNode; sub: ReactNode; tone?: "good" | "bad" }) {
   const color = tone === "good" ? GOOD : tone === "bad" ? BAD : INK;
@@ -228,9 +226,7 @@ function Cards({ data }: { data: WorkforcePlan }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Charts
-// ---------------------------------------------------------------------------
 
 function ChartCard({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
@@ -421,9 +417,7 @@ function Metric({ value, label }: { value: string; label: string }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Department table + targets
-// ---------------------------------------------------------------------------
 
 function DepartmentTable({
   data,
@@ -723,9 +717,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-// ---------------------------------------------------------------------------
 // Assumptions
-// ---------------------------------------------------------------------------
 
 function Assumptions({ data }: { data: WorkforcePlan }) {
   const a = data.assumptions;

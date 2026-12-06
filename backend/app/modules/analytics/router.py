@@ -40,22 +40,17 @@ router = APIRouter(
 @router.get("/starter-summary", response_model=ModuleStarterSummaryOut)
 def read_starter_summary(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(Role.HR_ADMIN, Role.MANAGER, Role.EMPLOYEE)),
+    current_user: User = Depends(require_roles(Role.HR_ADMIN, Role.MANAGER)),
 ) -> ModuleStarterSummaryOut:
+    # employees -> 403 here (shared foundation test expects it), they only use /skills/me
     summary = get_analytics_starter_summary(db)
-    if current_user.role == Role.EMPLOYEE.value:
-        # Employees use this module only for their own skills (3.2.4): no company figures.
-        summary.metrics = []
-    elif current_user.role != Role.HR_ADMIN.value:
+    if current_user.role != Role.HR_ADMIN.value:
         # Managers see their own department elsewhere; hide company payroll.
         summary.metrics = [m for m in summary.metrics if "Payroll" not in m.label]
     return summary
 
 
-# ---------------------------------------------------------------------------
-# 3.2.3 Attrition risk. Personal scores: HR_ADMIN only. Managers: department totals.
-# Nothing here acts on a score automatically.
-# ---------------------------------------------------------------------------
+# 3.2.3 attrition -> scores HR only, managers get totals
 
 
 @router.get("/attrition", response_model=AttritionOverviewOut)
@@ -127,9 +122,7 @@ def _check_months(months: int) -> None:
         raise HTTPException(status_code=400, detail=f"months must be one of {allowed}.")
 
 
-# ---------------------------------------------------------------------------
-# 3.2.2 Workforce planning. HR_ADMIN: all departments + targets. MANAGER: own department.
-# ---------------------------------------------------------------------------
+# 3.2.2 planning -> HR all + targets, manager own dept
 
 
 @router.get("/workforce-plan", response_model=WorkforcePlanOut)
@@ -164,10 +157,7 @@ def delete_workforce_target(
     return Response(status_code=204)
 
 
-# ---------------------------------------------------------------------------
-# 3.2.4 Skills intelligence. HR: everything. MANAGER: own department.
-# EMPLOYEE: /skills/me only (own best roles and missing skills).
-# ---------------------------------------------------------------------------
+# 3.2.4 skills -> HR all, manager own dept, employee /skills/me only
 
 
 @router.get("/skills", response_model=SkillsOverviewOut)
@@ -204,10 +194,7 @@ def read_my_skills(
     return skills_service.my_skills(db, current_user)
 
 
-# ---------------------------------------------------------------------------
-# 3.2.5 Scenario analysis. HR_ADMIN only: plans can include cuts and pay changes.
-# Simulation only: these routes never change employee, payroll or department data.
-# ---------------------------------------------------------------------------
+# 3.2.5 scenarios -> HR only (cuts, pay), never changes real data
 
 _HR = Depends(require_roles(Role.HR_ADMIN))
 

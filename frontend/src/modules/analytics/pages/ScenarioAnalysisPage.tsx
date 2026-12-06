@@ -79,9 +79,7 @@ const EMPTY: ScenarioParams = {
 
 type Dept = { id: number; name: string; headcount: number };
 
-// ---------------------------------------------------------------------------
 // Page
-// ---------------------------------------------------------------------------
 
 export function ScenarioAnalysisPage() {
   const qc = useQueryClient();
@@ -193,9 +191,7 @@ function Placeholder({ text }: { text: string }) {
   return <div className="hrm-card p-10 text-center text-sm font-semibold text-[#64728C]">{text}</div>;
 }
 
-// ---------------------------------------------------------------------------
 // Builder
-// ---------------------------------------------------------------------------
 
 function Builder(props: {
   params: ScenarioParams;
@@ -477,9 +473,7 @@ function Labeled({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Results
-// ---------------------------------------------------------------------------
 
 function Delta({ base, scen, format, goodWhen }: { base: number; scen: number; format: (v: number) => string; goodWhen: "up" | "down" | "none" }) {
   const d = scen - base;
@@ -700,9 +694,7 @@ function ImpactDetails({ result }: { result: ScenarioResult }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Saved scenarios + comparison
-// ---------------------------------------------------------------------------
 
 function SavedList(props: {
   items: SavedScenario[];
@@ -937,9 +929,7 @@ function Comparison({ data, onClose }: { data: ScenarioComparison; onClose: () =
   );
 }
 
-// ---------------------------------------------------------------------------
 // Break-even finder
-// ---------------------------------------------------------------------------
 
 function BreakEvenFinder({ depts }: { depts: Dept[] }) {
   const [dept, setDept] = useState(depts[0].id);

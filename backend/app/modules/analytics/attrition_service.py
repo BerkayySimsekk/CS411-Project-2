@@ -1,24 +1,24 @@
 """
-3.2.3 Employee Retention & Attrition Prediction.
+3.2.3 -> who may leave, why, what HR can do
 
-Pipeline
-1. Training rows: one per employee.
-   - Leavers (label 1): their latest employment event is a TERMINATION whose reason
-     is not a company decision. PerformanceSeparation-type exits are excluded, because
-     the employee did not choose to leave.
-   - Stayers (label 0): currently employed.
-2. Features are computed AS OF the row's reference date: the leaving date for leavers,
-   today for stayers. Nothing recorded after that date is used (no leakage).
-3. Logistic regression, balanced class weights, standardised features
-   (pure Python, see attrition_ml.py). Evaluated with stratified 5-fold CV.
-4. The trained model is stored in attrition_model_runs and used to score current
-   employees. Each score is explained by per-feature contributions (weight x z-value).
+steps
+1. 1 row per person
+   - left by own choice -> 1
+   - still here -> 0
+   - fired (PerformanceSeparation) -> left out, they didn't choose
+2. data "as of" a date
+   - leavers -> their last day
+   - stayers -> today
+   -> never use info from after that date (no cheating)
+3. train -> attrition_ml.py, check with 5 groups
+4. save the model -> score everyone still here
+   -> each score + the top reasons
 
-Signals that have no history at leaving dates (overtime, absence, unused leave) and
-promotion timing (which, in this data, only mirrors tenure) are NOT model features.
-They are shown as rule-based warning signals with a suggested action.
+overtime, absence, unused leave, no promotion
+-> not in the model (no old data / backwards result)
+-> shown as warning signs instead
 
-Scores support HR decisions; nothing in this module triggers an action automatically.
+score -> only helps HR, never does anything by itself
 """
 
 from __future__ import annotations
@@ -73,23 +73,26 @@ from app.modules.core_hr.models import (
 )
 from app.modules.talent.models import PerformanceReview
 
+# shown on the page
 DISCLAIMER = "Predictions support HR decisions. They do not replace them."
 
+# above 0.6 -> high, 0.3-0.6 -> medium, below -> low
 HIGH_THRESHOLD = 0.6
 MEDIUM_THRESHOLD = 0.3
-FOLDS = 5
-L2 = 1.0
-REASON_MIN_IMPACT = 0.2  # log-odds; smaller pushes are not worth listing
-MAX_REASONS = 3
+FOLDS = 5  # 5 groups for checking
+L2 = 1.0  # keeps weights small
+REASON_MIN_IMPACT = 0.2  # smaller push -> not worth showing
+MAX_REASONS = 3  # top 3 reasons per person
 
-# Warning-signal rules (not part of the score).
-OVERTIME_WINDOW_DAYS = 30
-OVERTIME_HOURS_PER_DAY = 2.0
-NO_PROMOTION_YEARS = 3.0
+# warning sign rules (not in the score)
+OVERTIME_WINDOW_DAYS = 30  # last 30 days
+OVERTIME_HOURS_PER_DAY = 2.0  # 2h+ a day -> too much
+NO_PROMOTION_YEARS = 3.0  # 3+ years same level
 ABSENCE_WINDOW_DAYS = 90
-ABSENCE_DAYS = 5
-UNUSED_LEAVE_DAYS = 20.0  # a full year's allowance; flagged only when exceeded
+ABSENCE_DAYS = 5  # 5+ days off in 90 days
+UNUSED_LEAVE_DAYS = 20.0  # more than a year's holiday unused
 
+# what the model looks at (+ department)
 NUMERIC_FEATURES = {
     "tenure_years": "Years at the company",
     "pay_vs_role": "Pay vs middle of role's pay range",
@@ -97,11 +100,10 @@ NUMERIC_FEATURES = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Raw data, loaded once per request
-# ---------------------------------------------------------------------------
+# Load data
 
 
+# 1 job_history row -> salary + role on that day
 @dataclass
 class _History:
     day: date
@@ -109,6 +111,7 @@ class _History:
     position_id: int
 
 
+# everything read from the db, once per request
 @dataclass
 class _Data:
     today: date
@@ -117,13 +120,13 @@ class _Data:
     history: dict[int, list[_History]]
     positions: dict[int, Position]
     departments: dict[int, Department]
-    reviews: dict[int, list[tuple[date, float]]]  # employee -> (period end, score)
+    reviews: dict[int, list[tuple[date, float]]]  # person -> (review end date, score)
     attendance: dict[int, list[AttendanceLog]]
     unplanned_leave: dict[int, list[LeaveRequest]]
 
 
 def _review_period_end(period: str) -> date | None:
-    """'2026-H1' -> 2026-06-30, '2026-H2' -> 2026-12-31, '2026-Q3' -> 2026-09-30, '2026' -> 2026-12-31."""
+    # "2026-H1" -> 30 Jun 2026, "2026-H2" -> 31 Dec, "2026-Q3" -> 30 Sep
     try:
         year = int(period[:4])
     except ValueError:
@@ -139,6 +142,7 @@ def _review_period_end(period: str) -> date | None:
     return None
 
 
+# read all tables once -> put in _Data
 def _load(db: Session, today: date) -> _Data:
     people = _build_people(db)
     history: dict[int, list[_History]] = {}
@@ -176,11 +180,10 @@ def _load(db: Session, today: date) -> _Data:
     )
 
 
-# ---------------------------------------------------------------------------
-# Features as of a date
-# ---------------------------------------------------------------------------
+# What the model sees, on a date
 
 
+# last event of that type, on or before the date
 def _last_event(person: _Person, kinds: set[str], as_of: date):
     found = None
     for ev in person.events:
@@ -191,6 +194,7 @@ def _last_event(person: _Person, kinds: set[str], as_of: date):
     return found
 
 
+# salary + role on that date (not today's!)
 def _salary_position(data: _Data, person: _Person, as_of: date) -> tuple[float, Position | None]:
     salary, position_id = person.employee.base_salary, person.employee.position_id
     for h in data.history.get(person.employee.id, []):
@@ -200,6 +204,7 @@ def _salary_position(data: _Data, person: _Person, as_of: date) -> tuple[float, 
     return salary, data.positions.get(position_id)
 
 
+# what the model sees for 1 person on 1 date
 @dataclass
 class _Features:
     as_of: date
@@ -207,9 +212,14 @@ class _Features:
     pay_vs_role: float | None
     performance: float | None
     department_id: int | None
-    years_since_promotion: float  # warning signal only
+    years_since_promotion: float  # only for warning signs
 
 
+# build the features for 1 person on 1 date
+# - tenure -> years since joined
+# - pay_vs_role -> salary / middle of the role's pay range (1.0 = middle, 0.9 = 10% under)
+# - rating -> only reviews that ENDED before the date
+# - dept -> dept on that date
 def features_as_of(data: _Data, person: _Person, as_of: date) -> _Features:
     hire = _last_event(person, _HIRE_KINDS, as_of)
     hire_day = hire.day if hire else person.employee.hire_date
@@ -233,6 +243,7 @@ def features_as_of(data: _Data, person: _Person, as_of: date) -> _Features:
     )
 
 
+# 1 training row -> person + 1 (left) or 0 (stayed) + features
 @dataclass
 class TrainingRow:
     employee_id: int
@@ -246,6 +257,9 @@ class TrainingSet:
     excluded_ids: list[int]
 
 
+# make the training rows
+# last event = exit -> fired? skip. else -> leaver (features on last day)
+# still here -> stayer (features today)
 def build_training_set(data: _Data) -> TrainingSet:
     rows: list[TrainingRow] = []
     excluded: list[int] = []
@@ -263,18 +277,22 @@ def build_training_set(data: _Data) -> TrainingSet:
     return TrainingSet(rows, excluded)
 
 
-# ---------------------------------------------------------------------------
-# Encoding: raw features -> standardised vector
-# ---------------------------------------------------------------------------
+# Turn features into numbers for the model
 
 
+# features -> list of numbers the model can use
+# - missing value -> fill with the average
+# - dept -> 1 column per dept (1 = yes, 0 = no)
+# - then scale -> 0 = average, 1 = one "step" above
+#   -> so years and % can be compared fairly
 @dataclass
 class Encoder:
-    names: list[str]  # numeric keys, then dept:<id>
+    names: list[str]  # number features, then dept:<id>
     means: list[float]
     stds: list[float]
     impute: dict[str, float]
 
+    # learn the averages + spreads from the training rows
     @classmethod
     def fit(cls, feats: list[_Features], department_ids: list[int]) -> "Encoder":
         impute = {}
@@ -288,6 +306,7 @@ class Encoder:
         enc.stds = [pstdev(col) or 1.0 for col in zip(*raw)]
         return enc
 
+    # features -> plain numbers (no scaling yet)
     def raw(self, f: _Features) -> list[float]:
         out = []
         for name in self.names:
@@ -298,9 +317,11 @@ class Encoder:
                 out.append(self.impute[name] if v is None else float(v))
         return out
 
+    # numbers -> scaled (value - avg) / spread
     def transform(self, f: _Features) -> list[float]:
         return [(v - m) / s for v, m, s in zip(self.raw(f), self.means, self.stds)]
 
+    # save / load -> stored with the model in the db
     def to_json(self) -> dict:
         return {"names": self.names, "means": self.means, "stds": self.stds, "impute": self.impute}
 
@@ -309,11 +330,10 @@ class Encoder:
         return cls(d["names"], d["means"], d["stds"], d["impute"])
 
 
-# ---------------------------------------------------------------------------
-# Training
-# ---------------------------------------------------------------------------
+# Train
 
 
+# train + check + save (Retrain button)
 def train_model(db: Session, user: User | None = None, today: date | None = None) -> AttritionModelRun:
     data = _load(db, today or date.today())
     ts = build_training_set(data)
@@ -327,7 +347,8 @@ def train_model(db: Session, user: User | None = None, today: date | None = None
     feats = [r.features for r in ts.rows]
     dept_ids = sorted({f.department_id for f in feats if f.department_id is not None})
 
-    # Cross-validation: encoder and model are fitted on the training folds only.
+    # check: train on 4 groups -> score the 5th, x5
+    # the scaling is also learned from the 4 only -> fair test
     oof = [0.0] * len(y)
     fold_aucs: list[float] = []
     for fold in stratified_folds(y, FOLDS):
@@ -354,7 +375,7 @@ def train_model(db: Session, user: User | None = None, today: date | None = None
         )
     overall_auc = roc_auc(y, oof)
 
-    # Final model on all rows.
+    # final model -> trained on all rows
     enc = Encoder.fit(feats, dept_ids)
     model = fit_logistic([enc.transform(f) for f in feats], y, l2=L2)
 
@@ -385,21 +406,21 @@ def train_model(db: Session, user: User | None = None, today: date | None = None
     return run
 
 
+# newest saved model. none yet -> train one now
 def latest_model(db: Session, user: User | None = None) -> AttritionModelRun:
     run = db.scalars(select(AttritionModelRun).order_by(AttritionModelRun.id.desc()).limit(1)).first()
     return run or train_model(db, user)
 
 
-# ---------------------------------------------------------------------------
-# Scoring & explanations
-# ---------------------------------------------------------------------------
+# Scores + reasons
 
 
 def _utc(dt: datetime) -> datetime:
-    """SQLite drops the timezone; stored times are UTC, so say so in the API."""
+    # SQLite forgets the time zone -> add UTC back
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+# score -> HIGH / MEDIUM / LOW
 def _level(score: float) -> str:
     if score > HIGH_THRESHOLD:
         return "HIGH"
@@ -408,6 +429,7 @@ def _level(score: float) -> str:
     return "LOW"
 
 
+# saved model + fresh data -> scores for people
 @dataclass
 class _Scorer:
     run: AttritionModelRun
@@ -415,6 +437,7 @@ class _Scorer:
     model: LogisticModel
     data: _Data
 
+    # load the saved model from the db
     @classmethod
     def build(cls, db: Session, run: AttritionModelRun, today: date | None = None) -> "_Scorer":
         mj = run.model_json
@@ -426,11 +449,13 @@ class _Scorer:
         )
 
     def score(self, f: _Features) -> float:
-        # Rounded once here, so the shown score and its risk level always agree.
+        # round here -> shown score + level always match
         return round(self.model.predict_proba(self.encoder.transform(f)), 3)
 
     def contributions(self, f: _Features) -> dict[str, float]:
-        """Log-odds contribution per feature group, relative to the average training row."""
+        # how much each feature pushes the score up / down
+        # = weight x (how far from average)
+        # all dept columns -> added up as 1 "department" push
         z = self.encoder.transform(f)
         groups: dict[str, float] = {}
         for name, w, v in zip(self.encoder.names, self.model.weights, z):
@@ -438,6 +463,7 @@ class _Scorer:
             groups[key] = groups.get(key, 0.0) + w * v
         return groups
 
+    # top 3 biggest "up" pushes -> reasons
     def reasons(self, f: _Features) -> list[RiskReason]:
         contrib = self.contributions(f)
         out: list[RiskReason] = []
@@ -448,6 +474,8 @@ class _Scorer:
             out.append(RiskReason(key=key, label=label, action=action, impact=round(impact, 2)))
         return out
 
+    # push -> sentence + action
+    # ex. pay -> "Paid 8% below the middle..." -> "Salary review"
     def _explain(self, key: str, f: _Features) -> tuple[str, str]:
         avg = self.encoder.impute
         if key == "tenure_years":
@@ -475,6 +503,8 @@ class _Scorer:
         name = dept.name if dept else "their department"
         return (f"Works in {name}, where more people left", "Review team workload and management")
 
+    # warning signs (simple rules, not the model)
+    # overtime, no promotion, absence, unused holiday
     def signals(self, person: _Person, f: _Features) -> list[WarningSignal]:
         out: list[WarningSignal] = []
         today = self.data.today
@@ -529,10 +559,12 @@ class _Scorer:
             )
         return out
 
+    # everyone working today + their features today
     def current(self) -> list[tuple[_Person, _Features]]:
         today = self.data.today
         return [(p, features_as_of(self.data, p, today)) for p in self.data.people if p.employed_on(today)]
 
+    # 1 line of the risk table
     def row(self, person: _Person, f: _Features) -> RiskRow:
         emp = person.employee
         score = self.score(f)
@@ -548,12 +580,13 @@ class _Scorer:
             position_title=position.title if position else "—",
             score=score,
             level=level,
-            # Low-risk people have no risk drivers worth acting on.
+            # low risk -> no reasons needed
             reasons=[] if level == "LOW" else self.reasons(f),
             signals=self.signals(person, f),
         )
 
 
+# how many high / medium / low
 def _counts(levels: list[str]) -> LevelCounts:
     return LevelCounts(
         high=levels.count("HIGH"),
@@ -562,6 +595,7 @@ def _counts(levels: list[str]) -> LevelCounts:
     )
 
 
+# weight -> easy sentence, ex. "Lower pay -> higher risk"
 def _effect_text(key: str, weight: float, dept_name: str | None = None) -> str:
     up = weight > 0
     if key == "tenure_years":
@@ -573,6 +607,7 @@ def _effect_text(key: str, weight: float, dept_name: str | None = None) -> str:
     return f"Working in {dept_name} → {'higher' if up else 'lower'} risk"
 
 
+# everything for the "About the model" box
 def model_info(db: Session, run: AttritionModelRun) -> ModelInfoOut:
     enc = Encoder.from_json(run.model_json["encoder"])
     weights = run.model_json["weights"]
@@ -626,6 +661,7 @@ def _scorer_for(db: Session, user: User | None) -> _Scorer:
     return _Scorer.build(db, latest_model(db, user))
 
 
+# GET /attrition (HR) -> cards, chart, table
 def overview(db: Session, user: User) -> AttritionOverviewOut:
     scorer = _scorer_for(db, user)
     rows = sorted((scorer.row(p, f) for p, f in scorer.current()), key=lambda r: -r.score)
@@ -652,6 +688,7 @@ def overview(db: Session, user: User) -> AttritionOverviewOut:
     )
 
 
+# GET /attrition/employees/{id} (HR) -> side panel
 def employee_detail(db: Session, user: User, employee_id: int) -> RiskDetailOut:
     scorer = _scorer_for(db, user)
     person = scorer.data.by_id.get(employee_id)
@@ -691,6 +728,8 @@ def employee_detail(db: Session, user: User, employee_id: int) -> RiskDetailOut:
     )
 
 
+# GET /attrition/my-department (managers)
+# -> only counts for their dept, no names, no scores
 def manager_summary(db: Session, user: User) -> DepartmentRiskSummaryOut:
     scorer = _scorer_for(db, None)
     dept_id = None

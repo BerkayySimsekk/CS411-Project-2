@@ -1,17 +1,17 @@
 """
-3.2.5 Scenario Analysis & Decision Support.
+3.2.5 -> "what if" plans, before HR decides
 
-A scenario = the 3.2.2 forecast (baseline) + changes on top. Nothing here writes to
-Core HR, Talent or payroll: data is read once, every change is applied to in-memory
-copies, and only the scenario's settings (and a short headline) are saved in
-`saved_scenarios`.
+scenario = 3.2.2 forecast (baseline) + changes
+-> nothing real changes!
+   read data -> copy in memory -> change the copy
+   only the settings are saved (saved_scenarios)
 
-Order in which changes are applied:
-    merges -> moves -> cuts -> raises & bonuses -> recruitment -> turnover
-then, per department, the forecast engine runs with
-    exit_rate_d = company_rate x (avg attrition score_d / baseline company avg score) x turnover factor
-so a scenario that lowers people's risk (e.g. a targeted raise) also lowers expected exits.
-With no changes this is exactly the 3.2.2 formula, so an empty scenario == the baseline.
+order of changes:
+    merges -> moves -> cuts -> raises / bonus -> hiring -> turnover
+then:
+    new risk scores (3.2.3) -> new exit rate -> forecast (3.2.2)
+    -> raise lowers risk -> fewer people leave
+no changes -> same as the 3.2.2 forecast
 """
 
 from __future__ import annotations
@@ -47,12 +47,13 @@ from app.modules.analytics.schemas import (
 )
 from app.modules.auth.models import User
 
-REPLACEMENT_COST_SHARE = 0.30  # replacing a leaver costs ~30% of an annual salary
-UNDERPAID_BELOW = 1.0  # pay below the middle of the role's pay range
+REPLACEMENT_COST_SHARE = 0.30  # replacing 1 leaver -> ~30% of a yearly salary
+UNDERPAID_BELOW = 1.0  # under the middle of the pay range -> underpaid
 EXPERT_LEVEL = skills_service.EXPERT_LEVEL
-MAX_COMPARE = 4
-MIN_EXITS_SHOWN = 0.25  # smaller changes in exits are noise, not worth a sentence
+MAX_COMPARE = 4  # compare max 4 scenarios
+MIN_EXITS_SHOWN = 0.25  # tiny change -> don't mention it
 
+# shown in the "Assumptions" box
 ASSUMPTIONS = [
     "Every scenario starts from the Workforce Planning forecast (same rates, costs and budgets).",
     f"Replacing a leaver costs about {REPLACEMENT_COST_SHARE:.0%} of an average annual salary.",
@@ -69,6 +70,7 @@ ASSUMPTIONS = [
 ]
 
 
+# 1500 -> "$2k", 1200000 -> "$1.20M"
 def _money(v: float) -> str:
     sign = "-" if v < 0 else ""
     v = abs(v)
@@ -79,11 +81,10 @@ def _money(v: float) -> str:
     return f"{sign}${v:.0f}"
 
 
-# ---------------------------------------------------------------------------
-# World: everything read from the database, once per request
-# ---------------------------------------------------------------------------
+# Load data (once)
 
 
+# everything read once: forecast inputs, risk model, costs, skills
 @dataclass
 class _World:
     ctx: workforce_service._Context
@@ -95,6 +96,7 @@ class _World:
     avg_score_all: float
     dept_names: dict[int, str]
 
+    # read it all from the db
     @classmethod
     def load(cls, db: Session, today: date | None = None) -> "_World":
         today = today or date.today()
@@ -115,6 +117,7 @@ class _World:
         )
 
 
+# 1 person inside the scenario (copy, can change)
 @dataclass
 class _Member:
     person: _Person
@@ -123,6 +126,7 @@ class _Member:
     benefits_m: float
 
 
+# 1 dept inside the scenario (copy, can change)
 @dataclass
 class _Dept:
     id: int
@@ -131,31 +135,33 @@ class _Dept:
     hires: list[float]
     budget: float | None
     target_raise_pct: float
-    base_avg_cost: float  # before any change, for new hires
+    base_avg_cost: float  # cost before changes -> for new hires
     weekly_hours: float
     members: dict[int, _Member] = field(default_factory=dict)
     turnover_factor: float = 1.0
     merged_into: int | None = None
 
 
+# bad input -> error 400 + clear message
 def _bad(msg: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
 
 
-# ---------------------------------------------------------------------------
-# Simulation
-# ---------------------------------------------------------------------------
+# Run the scenario
 
 
+# result of 1 run
 @dataclass
 class _Outcome:
     metrics: ScenarioMetrics
-    scores: dict[int, float]  # employee -> final score (people still there)
-    removed: list[int]  # employees cut
-    dept_paths: dict[int, list[float]]  # department -> expected headcount per month
-    exposure: float  # sum of month-start headcounts (people "at risk of leaving" each month)
+    scores: dict[int, float]  # person -> new risk score
+    removed: list[int]  # people cut
+    dept_paths: dict[int, list[float]]  # dept -> people each month
+    exposure: float  # people at each month start, added up
 
 
+# check inputs -> clear error if wrong
+# ex. negative hires, raise -100% or lower, unknown dept
 def _validate(params: ScenarioParams, world: _World) -> None:
     if params.months not in workforce_service.ALLOWED_HORIZONS:
         raise _bad("Forecast length must be 6 or 12 months.")
@@ -207,6 +213,7 @@ def _validate(params: ScenarioParams, world: _World) -> None:
             raise _bad("A bonus must be between 0% and 100% of annual salary.")
 
 
+# starting point = baseline (no changes yet)
 def _initial_depts(world: _World, months: int) -> dict[int, _Dept]:
     depts: dict[int, _Dept] = {}
     for d in world.ctx.departments:
@@ -232,6 +239,7 @@ def _initial_depts(world: _World, months: int) -> dict[int, _Dept]:
     return depts
 
 
+# dept still exists? merged away -> error
 def _live(depts: dict[int, _Dept], dept_id: int, what: str) -> _Dept:
     d = depts[dept_id]
     if d.merged_into is not None:
@@ -239,23 +247,27 @@ def _live(depts: dict[int, _Dept], dept_id: int, what: str) -> _Dept:
     return d
 
 
+# None -> all depts, else -> that 1 dept
 def _scope(depts: dict[int, _Dept], dept_id: int | None, what: str) -> list[_Dept]:
     if dept_id is None:
         return [d for d in depts.values() if d.merged_into is None]
     return [_live(depts, dept_id, what)]
 
 
+# move 1 person to another dept (in the copy)
 def _move_member(m: _Member, dst: _Dept) -> None:
     m.features = replace(m.features, department_id=dst.id)
     dst.members[m.person.employee.id] = m
 
 
+# apply all changes in order -> forecast
 def _simulate(world: _World, params: ScenarioParams) -> _Outcome:
     months = params.months
     depts = _initial_depts(world, months)
     removed: list[int] = []
     bonus_cost = 0.0
 
+    # merge -> all people, hires, budget -> into the other dept
     for mg in params.merges:
         src, dst = _live(depts, mg.from_department_id, "Merge"), _live(depts, mg.into_department_id, "Merge")
         for m in list(src.members.values()):
@@ -269,6 +281,7 @@ def _simulate(world: _World, params: ScenarioParams) -> _Outcome:
         dst.base_avg_cost = (dst.base_avg_cost * (dst.hc0 - src.hc0) + src.base_avg_cost * src.hc0) / total
         src.hc0, src.hires, src.budget, src.merged_into = 0.0, [0.0] * months, None, dst.id
 
+    # move -> newest people first
     for mv in params.moves:
         src, dst = _live(depts, mv.from_department_id, "Move"), _live(depts, mv.to_department_id, "Move")
         if mv.count > len(src.members):
@@ -280,6 +293,7 @@ def _simulate(world: _World, params: ScenarioParams) -> _Outcome:
         src.hc0 -= mv.count
         dst.hc0 += mv.count
 
+    # cut -> pick by rule (lowest rating / newest / most expensive)
     for cut in params.cuts:
         d = _live(depts, cut.department_id, "Cut")
         if cut.count > len(d.members):
@@ -296,17 +310,21 @@ def _simulate(world: _World, params: ScenarioParams) -> _Outcome:
             removed.append(m.person.employee.id)
         d.hc0 = max(0.0, d.hc0 - cut.count)
 
+    # raise
     for r in params.raises:
         _apply_raise(_scope(depts, r.department_id, "Raise"), r)
 
+    # bonus -> paid once
     for b in params.bonuses:
         for d in _scope(depts, b.department_id, "Bonus"):
             bonus_cost += sum(m.salary_m * 12 for m in d.members.values()) * b.pct_of_annual_salary / 100.0
 
+    # hiring -> new rate / freeze / extra hires
     for rc in params.recruitment:
         for d in _scope(depts, rc.department_id, "Recruitment"):
             _apply_recruitment(d, rc, months)
 
+    # turnover -> ex. -20 -> x0.8
     for t in params.turnover:
         for d in _scope(depts, t.department_id, "Turnover change"):
             d.turnover_factor *= 1.0 + t.change_pct / 100.0
@@ -314,6 +332,8 @@ def _simulate(world: _World, params: ScenarioParams) -> _Outcome:
     return _project(world, depts, months, bonus_cost, removed)
 
 
+# raise salaries
+# underpaid only -> skip people at / above the middle
 def _apply_raise(depts: list[_Dept], r: RaiseChange) -> None:
     factor = 1.0 + r.pct / 100.0
     for d in depts:
@@ -322,11 +342,15 @@ def _apply_raise(depts: list[_Dept], r: RaiseChange) -> None:
             if r.target == "underpaid" and (pay is None or pay >= UNDERPAID_BELOW):
                 continue
             m.salary_m *= factor
-            # Relative pay only moves when the raise is targeted or above market.
+            # risk only changes if targeted or above market
+            # (raise for all -> market moves too -> same relative pay)
             if pay is not None and (r.target == "underpaid" or r.above_market):
                 m.features = replace(m.features, pay_vs_role=pay * factor)
 
 
+# new hiring per month
+# freeze -> 0 for first N months
+# extra hires -> spread over N months, after the freeze
 def _apply_recruitment(d: _Dept, rc: RecruitmentChange, months: int) -> None:
     if rc.hires_per_month is not None:
         d.hires = [rc.hires_per_month] * months
@@ -339,6 +363,7 @@ def _apply_recruitment(d: _Dept, rc: RecruitmentChange, months: int) -> None:
             d.hires[i] += rc.extra_hires / span
 
 
+# changed depts -> new scores -> new exit rate -> forecast (3.2.2 engine)
 def _project(world: _World, depts: dict[int, _Dept], months: int, bonus_cost: float, removed: list[int]) -> _Outcome:
     ctx = world.ctx
     scorer = world.scorer
@@ -364,7 +389,7 @@ def _project(world: _World, depts: dict[int, _Dept], months: int, bonus_cost: fl
                 sum(m.benefits_m for m in d.members.values()) / n,
             )
         else:
-            # Nobody left today: future hires cost what the department cost before.
+            # nobody left -> new hires cost the old avg
             pcs = [world.costs[i] for i in (p.employee.id for p, f in world.current if f.department_id == d.id) if i in world.costs]
             avg_cost[d.id] = (
                 (sum(p.salary_monthly for p in pcs) / len(pcs), sum(p.benefits_monthly for p in pcs) / len(pcs))
@@ -437,11 +462,10 @@ def _project(world: _World, depts: dict[int, _Dept], months: int, bonus_cost: fl
     )
 
 
-# ---------------------------------------------------------------------------
-# Impact, warnings, summary
-# ---------------------------------------------------------------------------
+# Results, warnings, summary
 
 
+# cuts -> which skills get lost (3.2.4 link)
 def _skills_impact(world: _World, removed: list[int]) -> list[SkillImpactOut]:
     if not removed:
         return []
@@ -469,6 +493,7 @@ def _skills_impact(world: _World, removed: list[int]) -> list[SkillImpactOut]:
     return out
 
 
+# POST /scenarios/run -> baseline vs scenario
 def run(db: Session, params: ScenarioParams, today: date | None = None, world: _World | None = None) -> ScenarioResultOut:
     world = world or _World.load(db, today)
     _validate(params, world)
@@ -480,8 +505,8 @@ def run(db: Session, params: ScenarioParams, today: date | None = None, world: _
         sum(c.salary_monthly for c in world.costs.values()) / len(world.costs) * 12 if world.costs else 0.0
     )
     replacement = REPLACEMENT_COST_SHARE * avg_salary_year
-    # Only exits avoided through a LOWER EXIT RATE count as money saved. Fewer exits that come
-    # from simply having fewer people (freeze, cuts) are not a retention gain.
+    # money saved -> only if the exit RATE drops (people kept)
+    # fewer exits bc fewer people (freeze, cuts) -> not a saving
     base_rate = b.expected_exits / base.exposure if base.exposure else 0.0
     scen_rate = s.expected_exits / scen.exposure if scen.exposure else 0.0
     exits_avoided = (base_rate - scen_rate) * scen.exposure
@@ -513,6 +538,7 @@ def run(db: Session, params: ScenarioParams, today: date | None = None, world: _
     )
 
 
+# warnings: skills lost, over budget, under target, more high risk, fewer hours
 def _warnings(
     world: _World,
     params: ScenarioParams,
@@ -546,7 +572,7 @@ def _warnings(
         t = d.target
         path = scen.dept_paths.get(d.dept.id)
         if t is None or path is None or t.target_month not in month_index:
-            continue  # no target, merged away, or target outside the forecast period
+            continue  # no target / merged / outside the period
         reached = path[month_index[t.target_month]]
         if reached < t.target_headcount - 0.5:
             out.append(
@@ -568,6 +594,7 @@ def _warnings(
     return out
 
 
+# the 1-2 sentence "so what" at the top
 def _summary(months: int, cost_delta: float, exits_avoided: float, money: float, net: float, b: ScenarioMetrics, s: ScenarioMetrics) -> str:
     if abs(cost_delta) < 1 and abs(exits_avoided) < MIN_EXITS_SHOWN and abs(s.end_headcount - b.end_headcount) < 0.05:
         return "No changes yet: this is the baseline forecast."
@@ -586,13 +613,11 @@ def _summary(months: int, cost_delta: float, exits_avoided: float, money: float,
     return text
 
 
-# ---------------------------------------------------------------------------
 # Saved scenarios
-# ---------------------------------------------------------------------------
 
 
 def _from_legacy(raw: dict, world: _World) -> ScenarioParams:
-    """Seed data uses an older shape: {headcount_growth_pct, salary_adjustment_pct, target_department}."""
+    # old seed format -> new format, so it still opens
     code = raw.get("target_department")
     dept = next((d for d in world.ctx.departments if d.dept.code == code), None)
     dept_id = dept.dept.id if dept else None
@@ -609,6 +634,7 @@ def _from_legacy(raw: dict, world: _World) -> ScenarioParams:
     return params
 
 
+# db row -> API shape
 def _to_out(db: Session, row: SavedScenario, world: _World | None) -> SavedScenarioOut:
     raw = row.parameters_json or {}
     legacy = "headcount_growth_pct" in raw or "salary_adjustment_pct" in raw
@@ -630,6 +656,7 @@ def _to_out(db: Session, row: SavedScenario, world: _World | None) -> SavedScena
     )
 
 
+# short result saved with it -> shown in the list
 def _headline(result: ScenarioResultOut) -> dict:
     return {
         "end_headcount": result.scenario.end_headcount,
@@ -641,6 +668,7 @@ def _headline(result: ScenarioResultOut) -> dict:
     }
 
 
+# find 1 saved scenario, or 404
 def _get(db: Session, scenario_id: int) -> SavedScenario:
     row = db.get(SavedScenario, scenario_id)
     if row is None:
@@ -648,6 +676,7 @@ def _get(db: Session, scenario_id: int) -> SavedScenario:
     return row
 
 
+# all saved, newest first
 def list_saved(db: Session) -> list[SavedScenarioOut]:
     rows = db.scalars(select(SavedScenario).order_by(SavedScenario.created_at.desc(), SavedScenario.id.desc())).all()
     world = _World.load(db) if any("headcount_growth_pct" in (r.parameters_json or {}) for r in rows) else None
@@ -660,6 +689,7 @@ def get_saved(db: Session, scenario_id: int) -> SavedScenarioOut:
     return _to_out(db, row, _World.load(db) if legacy else None)
 
 
+# save new / update -> runs it first (checks inputs)
 def save(db: Session, user: User, payload: ScenarioIn, scenario_id: int | None = None) -> SavedScenarioOut:
     name = payload.name.strip()
     if not name:
@@ -667,7 +697,7 @@ def save(db: Session, user: User, payload: ScenarioIn, scenario_id: int | None =
     if len(name) > 140:
         raise _bad("Scenario names can be at most 140 characters.")
     world = _World.load(db)
-    result = run(db, payload.params, world=world)  # validates and gives the headline
+    result = run(db, payload.params, world=world)  # check + get the headline
     row = _get(db, scenario_id) if scenario_id else SavedScenario(created_by_user_id=user.id)
     row.name = name
     row.description = (payload.description or "").strip() or None
@@ -680,6 +710,7 @@ def save(db: Session, user: User, payload: ScenarioIn, scenario_id: int | None =
     return _to_out(db, row, world)
 
 
+# copy -> "name (copy)"
 def duplicate(db: Session, user: User, scenario_id: int) -> SavedScenarioOut:
     src = get_saved(db, scenario_id)
     return save(db, user, ScenarioIn(name=f"{src.name} (copy)"[:140], description=src.description, params=src.params))
@@ -690,6 +721,7 @@ def delete(db: Session, scenario_id: int) -> None:
     db.commit()
 
 
+# run up to 4 saved ones -> side by side
 def compare(db: Session, ids: list[int]) -> CompareOut:
     unique = list(dict.fromkeys(ids))
     if not 1 <= len(unique) <= MAX_COMPARE:
@@ -704,11 +736,11 @@ def compare(db: Session, ids: list[int]) -> CompareOut:
     return CompareOut(months=months, baseline=items[0].result.baseline, scenarios=items)
 
 
-# ---------------------------------------------------------------------------
 # Break-even finder
-# ---------------------------------------------------------------------------
 
 
+# try 0%, 1%, 2%... raise
+# -> smallest one that makes dept high risk = 0
 def break_even(db: Session, payload: BreakEvenIn) -> BreakEvenOut:
     if not 1 <= payload.max_pct <= 50:
         raise _bad("Search up to between 1% and 50%.")
