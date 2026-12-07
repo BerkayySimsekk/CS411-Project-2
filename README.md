@@ -167,3 +167,57 @@ duplicate protection, PDF output, and upgrading an existing SQLite schema
 while preserving its course data. Their fixtures seed temporary SQLite
 databases and redirect test uploads to temporary directories. Use the manual
 walkthrough to check the role-specific menus and other browser behavior.
+
+## 5. Person 4 - AI & Automation use cases
+
+Follow the Quick Start, apply the latest Alembic migrations, and use a freshly seeded local demo database with the training catalog and skill mappings loaded. Start Ollama with `qwen3.5:9b` for policy answers, recommendation explanations, and survey comment analysis.
+
+| **Role** | **Demo account** |
+| --- | --- |
+| Employee | `alex.rivera@enterprise-hrm.local` |
+| Engineering manager and department head | `sarah.chen@enterprise-hrm.local` |
+| HR administrator | `marcus.vance@enterprise-hrm.local` |
+
+All three demo accounts use the password `Password123!`.
+
+### 4.2.1 HR Copilot
+
+1. As **Alex**, open **AI & Automation → HR Copilot** and ask “How many days of annual leave do full-time employees accrue per calendar year?” The answer should show **20 days** and cite **Annual, Sick & Parental Leave Policy**.
+2. Ask “What employee benefits does the company offer?” Check that the answer cites **Health Benefits, Wellness & L&D Stipend**.
+3. Ask “How many days of annual leave do I have left?” and “Show my latest payslip.” Compare the leave balance, payslip period, and gross and net amounts with Alex’s Core HR records. Both answers should show **Core HR** as the source.
+4. Ask for another employee’s payslip. Copilot should decline the request. As **Sarah** and **Marcus**, repeat the general annual leave question to verify policy access for both roles.
+
+### 4.2.2 Workflow automation
+
+1. As **Alex**, submit two leave requests in **Core HR**. As **Sarah**, open **AI & Automation → Workflows**. Each assigned request should appear once. Approve one and reject the other.
+2. As **Alex**, check both statuses in Core HR. The approved request should reduce the balance by the approved number of days. Open **Notifications** and check that each decision produced one notification. Mark one as read and refresh the page to verify that the read state is saved.
+3. As **Marcus**, hire a test applicant through **Talent & Growth**. Open **Workflows** and check that Marcus has one onboarding document review task for the new employee.
+4. Upload a readable `.txt` file under the new employee’s **Core HR → Documents** record. Attach it to the review task, select **Preview text**, and use **Mark reviewed** to complete the task. Before completing it, try attaching another employee’s document and verify that the request is rejected. The review can be completed with Ollama stopped.
+
+### 4.2.3 AI decision support
+
+1. As **Marcus**, open **AI & Automation → Training Recommendations**, select **Ryan Garcia (`EMP-0013`)**, and generate recommendations. Python and TypeScript & React should each show an assessed level of **2/5** and a required level of **4/5**. Check that **Applied Python Foundations** and **TypeScript and React Workshop** appear with explanations. Accept one recommendation, reject the other, and refresh to check that both decisions are saved.
+2. Open **Decision Support → Recruitment** and evaluate **Liam Patel**. Check the met, unmet, and unknown criteria. Missing experience evidence should appear as **unknown**. Save an HR review decision and verify that the applicant’s pipeline stage stays the same.
+3. Under **Talent Matching**, select **Alex Rivera (`EMP-0004`)** and click **Evaluate evidence**. Check the assessed skills, role requirements, and gaps. Save a review decision and verify that the reviewer and time are recorded. Alex should still have the same position in Core HR.
+4. Under **Workforce Allocation**, run **Demo · Engineering weekly allocation**. The demo should suggest **Alex Rivera** for the **6-hour** scenario based on the recorded workload, skill requirements, and availability. Review the explanation and save a decision. If required capacity data is missing, the system should identify the missing inputs and withhold the recommendation.
+
+The workforce allocation demo uses seeded commitment hours as its weekly workload input.
+
+### 4.2.4 Employee engagement
+
+1. As **Marcus**, open **AI & Automation → Employee Engagement** and publish a pulse survey named **Demo – Focus time**. Check the empty results before submitting a response.
+2. As **Alex**, submit a **3/5** rating and a comment such as “Fewer afternoon meetings would help me focus.” Try submitting a second response to the same survey and verify that it is blocked.
+3. As **Alex**, send kudos to a teammate in the same department. Sign in as the recipient and check that the message appears under received kudos.
+4. As **Marcus**, reopen the survey. Verify that the rating distribution shows one response in the **3/5** category. Click **Analyze comments** and check that one comment is included in the analysis. If the model cannot determine the sentiment, the screen should show **Sentiment undetermined**. With Ollama stopped, the rating distribution should still be available.
+
+### Automated tests
+
+From the repository root, with the backend virtual environment activated:
+
+```bash
+cd backend
+python -m pip install -r requirements.txt
+python -m pytest -q tests
+```
+
+The backend suite covers role restrictions, duplicate workflow decisions and survey responses, document validation, recommendation reviews, and Ollama failure handling. During verification, **49 backend tests passed**, the frontend build succeeded, and the Alembic upgrade and rollback passed on a temporary SQLite database.
