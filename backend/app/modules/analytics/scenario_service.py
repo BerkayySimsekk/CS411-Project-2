@@ -644,6 +644,10 @@ def _to_out(db: Session, row: SavedScenario, world: _World | None) -> SavedScena
         params = ScenarioParams.model_validate(raw)
     who = db.get(User, row.created_by_user_id) if row.created_by_user_id else None
     created = row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=timezone.utc)
+    headline = row.results_json or None
+    if headline is not None and "cost_delta" not in headline:
+        # old seed results use another shape -> rerun the converted params so the list shows real numbers
+        headline = _headline(run(db, params, world=world)) if legacy and world else None
     return SavedScenarioOut(
         id=row.id,
         name=row.name,
@@ -651,9 +655,14 @@ def _to_out(db: Session, row: SavedScenario, world: _World | None) -> SavedScena
         params=params,
         created_by=who.email if who else None,
         created_at=created,
-        headline=row.results_json or None,
+        headline=headline,
         converted_from_legacy=legacy,
     )
+
+
+# Module 4 keeps its weekly allocation demos in this table too -> not what-if scenarios
+def _is_allocation(row: SavedScenario) -> bool:
+    return "allocation" in (row.parameters_json or {})
 
 
 # short result saved with it -> shown in the list
@@ -671,7 +680,7 @@ def _headline(result: ScenarioResultOut) -> dict:
 # find 1 saved scenario, or 404
 def _get(db: Session, scenario_id: int) -> SavedScenario:
     row = db.get(SavedScenario, scenario_id)
-    if row is None:
+    if row is None or _is_allocation(row):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
     return row
 
@@ -679,6 +688,7 @@ def _get(db: Session, scenario_id: int) -> SavedScenario:
 # all saved, newest first
 def list_saved(db: Session) -> list[SavedScenarioOut]:
     rows = db.scalars(select(SavedScenario).order_by(SavedScenario.created_at.desc(), SavedScenario.id.desc())).all()
+    rows = [r for r in rows if not _is_allocation(r)]
     world = _World.load(db) if any("headcount_growth_pct" in (r.parameters_json or {}) for r in rows) else None
     return [_to_out(db, r, world) for r in rows]
 

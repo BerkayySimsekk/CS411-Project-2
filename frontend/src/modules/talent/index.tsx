@@ -6,6 +6,7 @@
 
 import { Briefcase, Grid3X3, GraduationCap, Route, ListChecks, Target, Users } from "lucide-react";
 import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
+import { TalentHomeWidget } from "./components/TalentHomeWidget";
 import { CareerPathsPage } from "./pages/CareerPathsPage";
 import { ChecklistsPage } from "./pages/ChecklistsPage";
 import { LearningPage } from "./pages/LearningPage";
@@ -29,6 +30,7 @@ export const talentModule: ModuleManifest = {
   starterSummaryEndpoint: "/talent/starter-summary",
   icon: GraduationCap,
   allowedRoles: ALL_ROLES,
+  homeWidget: TalentHomeWidget,
   navItems: [
     {
       label: "Talent Overview",

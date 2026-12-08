@@ -29,6 +29,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Link } from "react-router-dom";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { analyticsApi } from "../api";
 import type { PersonSkills, SkillMatch, SkillsOverview } from "../types";
@@ -549,7 +550,13 @@ function LearnList({ person }: { person: PersonSkills }) {
                   · level {l.from_level} → {l.to_level} · for {l.for_roles.join(", ")}
                 </span>
                 <div className="text-[10.5px] font-semibold text-[#9AA5B8]">
-                  {l.course ?? "Course link will come from the Learning module (2.2.4)."}
+                  {l.course ? (
+                    <Link to="/talent/learning" className="font-extrabold text-[#FF7B1D] hover:underline">
+                      Course: {l.course} →
+                    </Link>
+                  ) : (
+                    "No catalog course teaches this skill yet."
+                  )}
                 </div>
               </div>
             </li>

@@ -43,8 +43,11 @@ def list_subjects(db: Session, kind: DecisionKind) -> list[Subject]:
             .order_by(Employee.employee_code)
         )
         return [Subject(id=ident, label=f"{first} {last} ({code})") for ident, first, last, code in rows]
-    rows = db.execute(select(SavedScenario.id, SavedScenario.name).order_by(SavedScenario.name))
-    return [Subject(id=ident, label=name) for ident, name in rows]
+    # the table is shared with Module 3's what-if scenarios -> list only weekly allocation records
+    rows = db.execute(
+        select(SavedScenario.id, SavedScenario.name, SavedScenario.parameters_json).order_by(SavedScenario.name)
+    )
+    return [Subject(id=ident, label=name) for ident, name, params in rows if "allocation" in (params or {})]
 
 
 def _requirements(db: Session):

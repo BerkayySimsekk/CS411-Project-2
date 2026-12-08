@@ -163,6 +163,99 @@ def test_missing_allocation_data_does_not_call_model_or_save(client, monkeypatch
     assert client.get(url, headers=headers).json() == []
 
 
+def test_seeded_incomplete_allocation_withholds_recommendation_and_reviews_keep_records_unchanged(
+    client, monkeypatch
+):
+    hr, _ = _login(client, "marcus.vance")
+
+    with SessionLocal() as db:
+        incomplete_id = db.scalar(
+            select(SavedScenario.id).where(
+                SavedScenario.name == "Demo · Incomplete allocation (missing capacity data)"
+            )
+        )
+        candidate = db.scalar(select(Candidate).where(Candidate.email == "candidate.1.0@talent-pool.example"))
+        emp = db.scalar(select(Employee).where(Employee.employee_code == "EMP-0005"))
+        assert incomplete_id is not None and candidate is not None and emp is not None
+        cand_id, before_stage = candidate.id, candidate.stage
+        emp_id, before_position_id = emp.id, emp.position_id
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Incomplete allocation demo must not call Ollama.")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", unexpected)
+    inc_res = client.post(f"{DECISIONS}/workforce/{incomplete_id}/evaluate", headers=hr)
+    assert inc_res.status_code == 200, inc_res.text
+    assert inc_res.json()["recommendation"] is None
+    assert {f["criterion"] for f in inc_res.json()["findings"]} >= {
+        "skill_id",
+        "hours",
+        "week_start",
+        "committed_hours",
+    }
+
+    monkeypatch.setattr(
+        ollama_client,
+        "generate_reply",
+        lambda _messages: "Recorded evidence summary for HR review.",
+    )
+    for kind, subject_id in (("recruitment", cand_id), ("talent", emp_id)):
+        ev = client.post(f"{DECISIONS}/{kind}/{subject_id}/evaluate", headers=hr)
+        assert ev.status_code == 200
+        rec = ev.json()["recommendation"]
+        assert rec is not None and rec["status"] == "PENDING"
+        dec = client.post(
+            f"{DECISIONS}/recommendations/{rec['id']}/decide",
+            headers=hr,
+            json={"decision": "ACCEPTED"},
+        )
+        assert dec.status_code == 200
+
+    with SessionLocal() as db:
+        assert db.get(Candidate, cand_id).stage == before_stage
+        assert db.get(Employee, emp_id).position_id == before_position_id
+
+
+@pytest.mark.parametrize("account", ["alex.rivera", "sarah.chen", "marcus.vance"])
+def test_copilot_annual_leave_policy_accrual_possessive_refusal_and_ollama_503(client, monkeypatch, account):
+    headers, _ = _login(client, account)
+    question = {"question": "How many days of annual leave do full-time employees accrue per calendar year?"}
+
+    def policy_answer(messages):
+        prompt = messages[1]["content"]
+        assert "annual-and-sick-leave-policy" in prompt
+        assert "20 paid vacation days" in prompt
+        return "Full-time employees accrue 20 paid vacation days per calendar year."
+
+    monkeypatch.setattr(ollama_client, "generate_reply", policy_answer)
+    res = client.post(COPILOT, headers=headers, json=question)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert "20" in body["answer"]
+    assert any(s["title"] == "Annual, Sick & Parental Leave Policy" for s in body["sources"])
+
+    # Possessive name payslip query for another employee must be declined without calling Ollama
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("Possessive cross-employee payslip query must not call Ollama.")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", fail_if_called)
+    declined = client.post(COPILOT, headers=headers, json={"question": "Show Sarah's latest payslip."})
+    assert declined.status_code == 200
+    assert "only view your own payslip" in declined.json()["answer"].lower()
+
+    # When Ollama is offline, policy question returns 503 while Core HR balance still succeeds
+    def raise_ollama_error(*args, **kwargs):
+        raise ollama_client.OllamaError("Ollama offline")
+
+    monkeypatch.setattr(ollama_client, "generate_reply", raise_ollama_error)
+    assert client.post(COPILOT, headers=headers, json=question).status_code == 503
+    balance_res = client.post(
+        COPILOT, headers=headers, json={"question": "How many days of annual leave do I have left?"}
+    )
+    assert balance_res.status_code == 200
+    assert [s["title"] for s in balance_res.json()["sources"]] == ["Core HR"]
+
+
 def test_recruitment_without_cv_and_talent_without_assessments(client, monkeypatch):
     headers, _ = _login(client, "marcus.vance")
 
@@ -183,3 +276,4 @@ def test_recruitment_without_cv_and_talent_without_assessments(client, monkeypat
         assert response.json()["recommendation"] is None
         assert response.json()["findings"]
         assert {item["status"] for item in response.json()["findings"]} == {"UNKNOWN"}
+

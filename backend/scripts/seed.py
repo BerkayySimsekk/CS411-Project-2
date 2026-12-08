@@ -1110,6 +1110,18 @@ def seed_database(*, reset: bool = False) -> None:
                 }},
             )
         )
+        # Allocation request with capacity data missing -> Decision Support withholds a recommendation.
+        db.add(
+            SavedScenario(
+                name="Demo · Incomplete allocation (missing capacity data)",
+                description="Required skill, hours, week and current commitments are not recorded yet.",
+                created_by_user_id=demo_users[2].id,
+                parameters_json={"allocation": {
+                    "department_id": departments["ENG"].id,
+                    "required_level": 3,
+                }},
+            )
+        )
         db.commit()
         print(
             f"[seed] Successfully seeded {len(all_employees)} employees, "

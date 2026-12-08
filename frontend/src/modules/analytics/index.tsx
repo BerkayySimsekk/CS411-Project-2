@@ -7,6 +7,7 @@
 
 import { BarChart3, FlaskConical, LayoutDashboard, Puzzle, TrendingUp, UserMinus } from "lucide-react";
 import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
+import { AnalyticsHomeWidget } from "./components/AnalyticsHomeWidget";
 import { AnalyticsStarterPage } from "./pages/AnalyticsStarterPage";
 import { AttritionRiskPage } from "./pages/AttritionRiskPage";
 import { HrDashboardPage } from "./pages/HrDashboardPage";
@@ -30,6 +31,7 @@ export const analyticsModule: ModuleManifest = {
   starterSummaryEndpoint: "/analytics/starter-summary",
   icon: BarChart3,
   allowedRoles: ALL_ROLES,
+  homeWidget: AnalyticsHomeWidget,
   navItems: [
     {
       label: "Analytics Overview",
