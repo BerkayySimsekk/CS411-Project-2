@@ -6,10 +6,34 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
 DecisionKind = Literal["recruitment", "talent", "workforce"]
 
 
+class AllocationMatch(BaseModel):
+    employee_code: str
+    skill: str
+    assessed_level: int
+    required_level: int
+    roster_size: int
+    task_hours: float
+    contracted_hours: float
+    committed_hours: float
+    remaining_hours: float
+
+    def explain(self) -> str:
+        return (
+            f"{self.employee_code} meets the {self.skill} requirement for the {self.task_hours:g}-hour task "
+            f"(assessed {self.assessed_level}/5, required {self.required_level}/5). "
+            f"The scenario roster contains {self.roster_size} "
+            f"{'person' if self.roster_size == 1 else 'people'}. "
+            f"The weekly contract covers {self.contracted_hours:g} hours, with {self.committed_hours:g} hours "
+            f"already committed and {self.remaining_hours:g} hours remaining before the task. "
+            "No approved leave overlaps the week."
+        )
+
+
 class Finding(BaseModel):
     criterion: str
     status: Literal["MET", "GAP", "UNKNOWN"]
     evidence: str
+    allocation_match: AllocationMatch | None = None
 
 
 class Subject(BaseModel):

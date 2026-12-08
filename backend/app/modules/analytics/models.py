@@ -36,6 +36,10 @@ class SavedScenario(Base):
         nullable=False,
     )
 
+    @property
+    def is_workforce_allocation(self) -> bool:
+        return "allocation" in (self.parameters_json or {})
+
 
 class AttritionModelRun(Base):
     """3.2.3: one trained attrition model. The newest row is the one in use.

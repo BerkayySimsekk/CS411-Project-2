@@ -671,14 +671,19 @@ def _headline(result: ScenarioResultOut) -> dict:
 # find 1 saved scenario, or 404
 def _get(db: Session, scenario_id: int) -> SavedScenario:
     row = db.get(SavedScenario, scenario_id)
-    if row is None:
+    if row is None or row.is_workforce_allocation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
     return row
 
 
 # all saved, newest first
 def list_saved(db: Session) -> list[SavedScenarioOut]:
-    rows = db.scalars(select(SavedScenario).order_by(SavedScenario.created_at.desc(), SavedScenario.id.desc())).all()
+    rows = [
+        row for row in db.scalars(
+            select(SavedScenario).order_by(SavedScenario.created_at.desc(), SavedScenario.id.desc())
+        )
+        if not row.is_workforce_allocation
+    ]
     world = _World.load(db) if any("headcount_growth_pct" in (r.parameters_json or {}) for r in rows) else None
     return [_to_out(db, r, world) for r in rows]
 

@@ -12,7 +12,7 @@ os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(gettempdir()) / 'hrm_tes
 from app.core.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.ai_automation import ollama_client  # noqa: E402
-from app.modules.ai_automation.models import PolicyDocument  # noqa: E402
+from app.modules.ai_automation.models import DecisionRecommendation, PolicyDocument  # noqa: E402
 from app.modules.analytics.models import SavedScenario  # noqa: E402
 from app.modules.core_hr.models import Employee  # noqa: E402
 from app.modules.talent.models import Candidate, EmployeeSkill  # noqa: E402
@@ -20,6 +20,7 @@ from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
 
 COPILOT = "/api/v1/ai/copilot/chat"
 DECISIONS = "/api/v1/ai/decision-support"
+SCENARIOS = "/api/v1/analytics/scenarios"
 
 
 @pytest.fixture(scope="module")
@@ -133,10 +134,19 @@ def test_decision_checks_evidence_authorization_and_hr_review(client, monkeypatc
     else:
         assert "EMP-0004" in payload["recommendation"]["title"]
         assert any("headroom 10 h" in finding["evidence"] for finding in payload["findings"])
+        match, = [finding["allocation_match"] for finding in payload["findings"] if finding["allocation_match"]]
+        assert match == {
+            "employee_code": "EMP-0004", "skill": "Python", "assessed_level": 4, "required_level": 3,
+            "roster_size": 1, "task_hours": 6, "contracted_hours": 40,
+            "committed_hours": 30, "remaining_hours": 10,
+        }
+        rationale = payload["recommendation"]["rationale"]
+        for text in ("6-hour task", "assessed 4/5, required 3/5", "1 person", "10 hours remaining"):
+            assert text in rationale
     recommendation = payload["recommendation"]
     assert recommendation["status"] == "PENDING"
     assert client.post(f"{url}/evaluate", headers=hr).json()["recommendation"]["id"] == recommendation["id"]
-    assert len(calls) == 1
+    assert len(calls) == (0 if kind == "workforce" else 1)
     decision_url = f"{DECISIONS}/recommendations/{recommendation['id']}/decide"
     assert client.post(decision_url, headers=manager, json={"decision": "ACCEPTED"}).status_code == 403
     decision = "REJECTED" if kind == "talent" else "ACCEPTED"
@@ -146,12 +156,59 @@ def test_decision_checks_evidence_authorization_and_hr_review(client, monkeypatc
     assert reviewed.json()["reviewed_by_user_id"] == reviewer["id"]
     assert reviewed.json()["reviewed_at"]
     assert client.post(decision_url, headers=hr, json={"decision": decision}).status_code == 409
+    if kind == "workforce":
+        with SessionLocal.begin() as db:
+            record = db.get(DecisionRecommendation, recommendation["id"])
+            record.findings = [
+                {key: value for key, value in finding.items() if key != "allocation_match"}
+                for finding in record.findings
+            ]
+            record.rationale = "Four workers are available."
+        historical, = client.get(url, headers=hr).json()
+        assert historical["id"] == recommendation["id"]
+        assert "Four workers" not in historical["rationale"]
+        rerun = client.post(f"{url}/evaluate", headers=hr).json()["recommendation"]
+        assert rerun == client.get(url, headers=hr).json()[0] == reviewed.json()
+        assert calls == []
+
+
+def test_scenario_types_are_isolated(client):
+    headers, _ = _login(client, "marcus.vance")
+    with SessionLocal.begin() as db:
+        legacy_analytics_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("FY2027%")))
+        legacy_allocation_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("Demo%allocation")))
+        new_allocation = SavedScenario(name="New allocation", parameters_json={"allocation": {}})
+        db.add(new_allocation)
+        db.flush()
+        new_allocation_id = new_allocation.id
+    created = client.post(SCENARIOS, headers=headers, json={"name": "New what-if", "params": {"months": 12}})
+    assert created.status_code == 201
+    new_analytics_id = created.json()["id"]
+
+    assert {item["id"] for item in client.get(SCENARIOS, headers=headers).json()} == {
+        legacy_analytics_id, new_analytics_id,
+    }
+    assert {item["id"] for item in client.get(f"{DECISIONS}/workforce/subjects", headers=headers).json()} == {
+        legacy_allocation_id, new_allocation_id,
+    }
+    for ident in (legacy_analytics_id, new_analytics_id):
+        path = f"{DECISIONS}/workforce/{ident}"
+        assert client.get(path, headers=headers).status_code == 404
+        assert client.post(f"{path}/evaluate", headers=headers).status_code == 404
+    for ident in (legacy_allocation_id, new_allocation_id):
+        path = f"{SCENARIOS}/{ident}"
+        assert client.get(path, headers=headers).status_code == 404
+        assert client.put(path, headers=headers, json={"name": "Wrong type", "params": {"months": 12}}).status_code == 404
+        assert client.delete(path, headers=headers).status_code == 404
 
 
 def test_missing_allocation_data_does_not_call_model_or_save(client, monkeypatch):
     headers, _ = _login(client, "marcus.vance")
-    with SessionLocal() as db:
-        scenario_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("FY2027%")))
+    with SessionLocal.begin() as db:
+        scenario = SavedScenario(name="Allocation missing capacity", parameters_json={"allocation": {}})
+        db.add(scenario)
+        db.flush()
+        scenario_id = scenario.id
     def unexpected(*args, **kwargs):
         pytest.fail("No model call expected for incomplete allocation inputs.")
     monkeypatch.setattr(ollama_client, "generate_reply", unexpected)

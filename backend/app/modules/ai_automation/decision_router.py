@@ -39,4 +39,5 @@ def decide(
     recommendation_id: int, body: TrainingDecisionIn,
     db: Session = Depends(get_db), user: User = Depends(require_hr),
 ):
-    return decide_recommendation(db, recommendation_id, body, user, DecisionRecommendation)
+    record = decide_recommendation(db, recommendation_id, body, user, DecisionRecommendation)
+    return decision_service.recommendation_out(record)
