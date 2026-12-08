@@ -21,6 +21,7 @@ from scripts.seed import DEMO_PASSWORD, seed_database  # noqa: E402
 COPILOT = "/api/v1/ai/copilot/chat"
 DECISIONS = "/api/v1/ai/decision-support"
 SCENARIOS = "/api/v1/analytics/scenarios"
+INCOMPLETE_ALLOCATION_NAME = "Demo · Incomplete allocation (missing capacity data)"
 
 
 @pytest.fixture(scope="module")
@@ -176,7 +177,12 @@ def test_scenario_types_are_isolated(client):
     headers, _ = _login(client, "marcus.vance")
     with SessionLocal.begin() as db:
         legacy_analytics_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("FY2027%")))
-        legacy_allocation_id = db.scalar(select(SavedScenario.id).where(SavedScenario.name.like("Demo%allocation")))
+        legacy_allocation_id = db.execute(
+            select(SavedScenario.id).where(SavedScenario.name == "Demo · Engineering weekly allocation")
+        ).scalar_one()
+        incomplete_allocation_id = db.execute(
+            select(SavedScenario.id).where(SavedScenario.name == INCOMPLETE_ALLOCATION_NAME)
+        ).scalar_one()
         new_allocation = SavedScenario(name="New allocation", parameters_json={"allocation": {}})
         db.add(new_allocation)
         db.flush()
@@ -188,18 +194,25 @@ def test_scenario_types_are_isolated(client):
     assert {item["id"] for item in client.get(SCENARIOS, headers=headers).json()} == {
         legacy_analytics_id, new_analytics_id,
     }
-    assert {item["id"] for item in client.get(f"{DECISIONS}/workforce/subjects", headers=headers).json()} == {
-        legacy_allocation_id, new_allocation_id,
-    }
+    allocation_ids = {legacy_allocation_id, incomplete_allocation_id, new_allocation_id}
+    assert {item["id"] for item in client.get(f"{DECISIONS}/workforce/subjects", headers=headers).json()} == allocation_ids
     for ident in (legacy_analytics_id, new_analytics_id):
         path = f"{DECISIONS}/workforce/{ident}"
         assert client.get(path, headers=headers).status_code == 404
         assert client.post(f"{path}/evaluate", headers=headers).status_code == 404
-    for ident in (legacy_allocation_id, new_allocation_id):
+    for ident in allocation_ids:
         path = f"{SCENARIOS}/{ident}"
         assert client.get(path, headers=headers).status_code == 404
         assert client.put(path, headers=headers, json={"name": "Wrong type", "params": {"months": 12}}).status_code == 404
         assert client.delete(path, headers=headers).status_code == 404
+
+    incomplete = client.post(f"{DECISIONS}/workforce/{incomplete_allocation_id}/evaluate", headers=headers)
+    assert incomplete.status_code == 200, incomplete.text
+    assert incomplete.json()["recommendation"] is None
+    assert any(
+        item["criterion"] == "committed_hours" and item["status"] == "UNKNOWN"
+        for item in incomplete.json()["findings"]
+    )
 
 
 def test_missing_allocation_data_does_not_call_model_or_save(client, monkeypatch):
@@ -228,7 +241,7 @@ def test_seeded_incomplete_allocation_withholds_recommendation_and_reviews_keep_
     with SessionLocal() as db:
         incomplete_id = db.scalar(
             select(SavedScenario.id).where(
-                SavedScenario.name == "Demo · Incomplete allocation (missing capacity data)"
+                SavedScenario.name == INCOMPLETE_ALLOCATION_NAME
             )
         )
         candidate = db.scalar(select(Candidate).where(Candidate.email == "candidate.1.0@talent-pool.example"))
