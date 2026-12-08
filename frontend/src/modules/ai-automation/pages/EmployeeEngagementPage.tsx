@@ -67,9 +67,9 @@ function Engagement({ user }: { user: AuthUser }) {
             </label>
             <p className="text-sm text-slate-800">{selected.question}</p>
             {user.employee_id !== null && (
-              <SurveyResponse key={`response-${selected.id}`} survey={selected} queryKey={queryKey} userId={user.id} />
+              <SurveyResponse key={`response:${selected.id}`} survey={selected} queryKey={queryKey} userId={user.id} />
             )}
-            {isHr && <SurveyReport key={`report-${selected.id}`} surveyId={selected.id} userId={user.id} />}
+            {isHr && <SurveyReport key={`report:${selected.id}`} surveyId={selected.id} userId={user.id} />}
           </>
         )}
       </section>
