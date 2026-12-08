@@ -89,15 +89,9 @@ export function WorkspaceHomePage() {
         </div>
       </header>
 
-      {/* 2. First Elevated Card: Shift & Leave Bar (plus any additional module widgets) */}
+      {/* 2. Module summary strips, one full-width row each, in module order */}
       {plugInWidgets.length > 0 && (
-        <section
-          className={
-            plugInWidgets.length === 1
-              ? "grid grid-cols-1 gap-5"
-              : "grid grid-cols-1 gap-5 lg:grid-cols-2"
-          }
-        >
+        <section className="grid grid-cols-1 gap-4">
           {plugInWidgets.map(({ id, Widget }) => (
             <Widget key={id} />
           ))}

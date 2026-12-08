@@ -57,6 +57,7 @@ from app.modules.core_hr.models import (
     LeaveRequest,
     PayrollRecord,
 )
+from app.modules.core_hr.separation_reasons import separation_category
 from app.modules.talent.models import Candidate, JobRequisition, PerformanceReview
 
 # period buttons on the page. other value -> 12
@@ -252,6 +253,9 @@ def _reason_category(reason: str) -> str:
     low = reason.lower()
     if low == "not recorded":
         return "unknown"
+    listed = separation_category(reason)  # reason picked from the Core HR list -> HR said who decided
+    if listed is not None:
+        return listed
     if any(word in low for word in _INVOLUNTARY_WORDS):
         return "involuntary"
     return "voluntary"

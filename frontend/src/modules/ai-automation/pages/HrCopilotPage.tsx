@@ -1,5 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
+import { useLocation } from "react-router-dom";
 import { FileText, LoaderCircle, Send } from "lucide-react";
+import type { CopilotPrefillState } from "../components/AiHomeWidget";
 import { apiFetch, ApiError } from "../../../core/api/client";
 import { useAuth } from "../../../core/auth/AuthContext";
 
@@ -25,8 +27,10 @@ export function HrCopilotPage() {
 }
 
 function CopilotConversation() {
+  // A question typed on Workspace Home arrives as router state and pre-fills the input.
+  const prefill = (useLocation().state as CopilotPrefillState | null)?.copilotQuestion ?? "";
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(prefill);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const submitting = useRef(false);
@@ -109,6 +113,7 @@ function CopilotConversation() {
         <textarea
           id="copilot-question"
           rows={3}
+          autoFocus={Boolean(prefill)}
           value={draft}
           readOnly={pending}
           placeholder="How many paid vacation days do full-time employees accrue?"

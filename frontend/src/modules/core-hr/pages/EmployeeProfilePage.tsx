@@ -22,6 +22,33 @@ import { useFlashMessages } from "../components/useFlashMessages";
 
 type ProfileTab = "overview" | "contracts" | "history" | "qualifications" | "documents";
 
+
+// Who decided the exit drives People Analytics ("Chose to leave" vs "Company decision").
+// Keep in step with backend/app/modules/core_hr/separation_reasons.py.
+const SEPARATION_REASONS: { label: string; reasons: string[] }[] = [
+  {
+    label: "Employee chose to leave",
+    reasons: [
+      "Career Growth Opportunity",
+      "Compensation & Market Offer",
+      "Workload & Burnout",
+      "Relocation",
+      "Personal Reasons",
+      "Retirement",
+    ],
+  },
+  {
+    label: "Company decision",
+    reasons: [
+      "Performance Separation",
+      "Misconduct Dismissal",
+      "Layoff / Redundancy",
+      "Position Eliminated",
+      "End of Fixed-Term Contract",
+    ],
+  },
+];
+
 export function EmployeeProfilePage() {
   const { id } = useParams<{ id: string }>();
   const employeeId = Number(id);
@@ -225,7 +252,7 @@ export function EmployeeProfilePage() {
       phone: editForm.phone || null,
       address: editForm.address || null,
       termination_reason:
-        editForm.status === "TERMINATED" ? editForm.termination_reason || "Separated" : null,
+        editForm.status === "TERMINATED" ? editForm.termination_reason || null : null,
       change_note: editForm.change_note || undefined,
     };
     const nextManagerId = editForm.manager_id ? Number(editForm.manager_id) : null;
@@ -914,14 +941,30 @@ export function EmployeeProfilePage() {
                     <label htmlFor="edit-term-reason" className="mb-1 block text-xs font-bold text-[#64728C]">
                       Termination Reason
                     </label>
-                    <input
+                    <select
                       id="edit-term-reason"
+                      required
                       value={editForm.termination_reason}
                       onChange={(e) =>
                         setEditForm({ ...editForm, termination_reason: e.target.value })
                       }
                       className="hrm-input text-xs"
-                    />
+                    >
+                      <option value="">Select a reason</option>
+                      {SEPARATION_REASONS.map((group) => (
+                        <optgroup key={group.label} label={group.label}>
+                          {group.reasons.map((reason) => (
+                            <option key={reason} value={reason}>
+                              {reason}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      {editForm.termination_reason &&
+                        !SEPARATION_REASONS.some((g) => g.reasons.includes(editForm.termination_reason)) && (
+                          <option value={editForm.termination_reason}>{editForm.termination_reason}</option>
+                        )}
+                    </select>
                   </div>
                   <div>
                     <label htmlFor="edit-term-date" className="mb-1 block text-xs font-bold text-[#64728C]">

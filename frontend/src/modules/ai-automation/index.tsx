@@ -7,6 +7,7 @@
 
 import { Bell, Bot, ClipboardList, GraduationCap, ListChecks, MessageSquare, UsersRound } from "lucide-react";
 import { ALL_ROLES, type ModuleManifest, type Role } from "../../core/types";
+import { AiHomeWidget } from "./components/AiHomeWidget";
 import { AiAutomationStarterPage } from "./pages/AiAutomationStarterPage";
 import { HrCopilotPage } from "./pages/HrCopilotPage";
 import { EmployeeEngagementPage } from "./pages/EmployeeEngagementPage";
@@ -29,6 +30,7 @@ export const aiAutomationModule: ModuleManifest = {
   starterSummaryEndpoint: "/ai/starter-summary",
   icon: Bot,
   allowedRoles: ALL_ROLES,
+  homeWidget: AiHomeWidget,
   navItems: [
     {
       label: "AI & Workflows Overview",

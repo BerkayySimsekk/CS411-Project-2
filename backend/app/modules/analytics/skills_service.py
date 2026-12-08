@@ -52,7 +52,14 @@ from app.modules.analytics.schemas import (
 )
 from app.modules.auth.models import User
 from app.modules.core_hr.models import Department, Employee, Position
-from app.modules.talent.models import EmployeeSkill, JobRequisition, PositionSkill, Skill
+from app.modules.talent.models import (
+    EmployeeSkill,
+    JobRequisition,
+    PositionSkill,
+    Skill,
+    TrainingCourse,
+    TrainingCourseSkill,
+)
 
 REQUIRED_WEIGHT = 2.0  # must-have -> x2
 NICE_WEIGHT = 1.0  # nice-to-have -> x1
@@ -197,6 +204,7 @@ class _Data:
     skills_of: dict[int, dict[str, int]]  # person -> {skill: level}
     categories: dict[str, str]
     open_reqs: list[JobRequisition]
+    course_for: dict[str, str] = field(default_factory=dict)  # skill -> catalog course title (2.2.4)
 
     # person -> name, dept, role (for the page)
     def person_ref(self, p: _Person) -> PersonRef:
@@ -257,7 +265,20 @@ def _load(db: Session, today: date) -> _Data:
                 role.nice = {s: NICE_TO_HAVE_LEVEL for s in sorted(common - set(role.required))}
 
     open_reqs = list(db.scalars(select(JobRequisition).where(JobRequisition.status == "OPEN")).all())
-    return _Data(today, departments, roles, people, dept_of, skills_of, categories, open_reqs)
+
+    # published catalog courses (active = published in 2.2.4) -> first by title for each skill
+    course_for: dict[str, str] = {}
+    course_rows = db.execute(
+        select(TrainingCourseSkill.skill_id, TrainingCourse.title)
+        .join(TrainingCourse, TrainingCourse.id == TrainingCourseSkill.course_id)
+        .where(TrainingCourse.is_active.is_(True))
+        .order_by(TrainingCourse.title, TrainingCourse.id)
+    )
+    for skill_id, title in course_rows:
+        name = canon_of.get(skill_id)
+        if name:
+            course_for.setdefault(name, title)
+    return _Data(today, departments, roles, people, dept_of, skills_of, categories, open_reqs, course_for)
 
 
 # Who sees what
@@ -529,7 +550,7 @@ def _person_view(data: _Data, person: _Person, with_similar: bool) -> PersonSkil
             continue  # role too far -> no tips
         for m in f.match.missing:
             item = learn.setdefault(
-                m.skill, LearnItem(skill=m.skill, from_level=m.have_level, to_level=m.need_level, for_roles=[], course=None)
+                m.skill, LearnItem(skill=m.skill, from_level=m.have_level, to_level=m.need_level, for_roles=[], course=data.course_for.get(m.skill))
             )
             item.to_level = max(item.to_level, m.need_level)
             item.for_roles.append(f.role.title)
@@ -537,7 +558,7 @@ def _person_view(data: _Data, person: _Person, with_similar: bool) -> PersonSkil
     if current_match:
         for m in current_match.missing:
             item = learn.setdefault(
-                m.skill, LearnItem(skill=m.skill, from_level=m.have_level, to_level=m.need_level, for_roles=[], course=None)
+                m.skill, LearnItem(skill=m.skill, from_level=m.have_level, to_level=m.need_level, for_roles=[], course=data.course_for.get(m.skill))
             )
             item.to_level = max(item.to_level, m.need_level)
             item.for_roles.insert(0, f"{current.position.title} (current role)")

@@ -143,3 +143,38 @@ def test_invalid_model_output_creates_no_recommendations(client, monkeypatch, in
     monkeypatch.setattr(ollama_client, "generate_reply", invent_completion)
     assert client.post(f"{employee_url}/generate", headers=headers).status_code == 503
     assert client.get(employee_url, headers=headers).json() == []
+
+
+def test_seeded_ryan_garcia_emp_0013_matches_expected_demo_courses(client, monkeypatch):
+    headers, _ = _login(client, "marcus.vance")
+    with SessionLocal() as db:
+        ryan = db.scalar(select(Employee).where(Employee.employee_code == "EMP-0013"))
+        assert ryan is not None
+        assert f"{ryan.first_name} {ryan.last_name}" == "Ryan Garcia"
+        ryan_id = ryan.id
+
+    def explain(messages, *, json_output):
+        assert json_output
+        facts = json.loads(messages[1]["content"])
+        by_course = {value["course_title"]: value["skill_gaps"] for value in facts.values()}
+        assert by_course["Applied Python Foundations"] == [
+            {"skill": "Python", "current_level": 2, "required_level": 4}
+        ]
+        assert by_course["TypeScript and React Workshop"] == [
+            {"skill": "TypeScript & React", "current_level": 2, "required_level": 4}
+        ]
+        return json.dumps({
+            key: (
+                f"Recommended because it covers {gap['skill']} "
+                f"(assessed {gap['current_level']}/5, required {gap['required_level']}/5)."
+            )
+            for key, value in facts.items()
+            for gap in value["skill_gaps"][:1]
+        })
+
+    monkeypatch.setattr(ollama_client, "generate_reply", explain)
+    res = client.post(f"{BASE}/employees/{ryan_id}/generate", headers=headers)
+    assert res.status_code == 200, res.text
+    titles = {item["course_title"] for item in res.json()["recommendations"]}
+    assert {"Applied Python Foundations", "TypeScript and React Workshop"} <= titles
+
