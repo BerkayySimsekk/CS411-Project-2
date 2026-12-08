@@ -168,6 +168,68 @@ while preserving its course data. Their fixtures seed temporary SQLite
 databases and redirect test uploads to temporary directories. Use the manual
 walkthrough to check the role-specific menus and other browser behavior.
 
+## 4. Person 3 — People Analytics Use Cases
+
+Follow the Quick Start and use a freshly seeded local demo database. Module 3 only reads Core HR and Talent data. Running a scenario never changes real records.
+
+| Role | Demo account |
+|---|---|
+| Employee | `alex.rivera@enterprise-hrm.local` |
+| Engineering manager and department head | `sarah.chen@enterprise-hrm.local` |
+| HR administrator | `marcus.vance@enterprise-hrm.local` |
+
+All three demo accounts use the password `Password123!`.
+
+### 3.2.1 HR Analytics Dashboard
+
+1. As **Marcus**, open **People Analytics → HR Dashboard**. Switch the period between 3, 6, 12, and 24 months. The six KPI cards should update and show the difference from the previous period in green or red.
+2. Click **Engineering** in the department table. Every card and chart should now show Engineering only, and the cards should match the Engineering row. Click **All departments** to return to the full company view.
+3. Check **Why People Leave**. Bars should be split into "Chose to leave" and "Company decision". Also check the recruitment funnel and the times to hire and fill.
+4. Press **Export CSV** and open the downloaded file. It should contain aggregate totals only, with no employee names.
+5. As **Sarah** and **Alex**, verify that the HR Dashboard menu is not shown.
+
+### 3.2.2 Workforce Planning & Forecasting
+
+1. As **Marcus**, open **People Analytics → Workforce Planning** and choose 12 months. Check the headcount chart for actual history, the forecast, the low–high band, and the trend line.
+2. Set a target for **Engineering**, for example, 6 additional people in 6 months. The table should show **Hires Needed** (growth + replacement), **Gap**, and **Start Recruiting By**. Check the estimated cost against the budget.
+3. Change the department filter and compare the **Backtest** box. It should show the average error, final error, and number of months inside the band.
+4. As **Sarah**, open the page. Only Engineering should be shown and the target editor should be hidden. As **Alex**, verify that the menu is not shown.
+
+### 3.2.3 Retention & Attrition Prediction
+
+1. As **Marcus**, open **People Analytics → Attrition Risk**. On the first visit, the model should be trained automatically. The table should be sorted by risk score, with HIGH, MEDIUM, and LOW levels.
+2. Open a HIGH or MEDIUM risk employee. The side panel should show up to three reasons, a suggested action for each, warning signals, and employee features compared with the company average.
+3. Read the **About the Model** box. Check the number of leavers and stayers, ROC-AUC per fold, precision, and recall. Press **Retrain** and verify that the training date changes.
+4. As **Sarah**, open the page. Only HIGH / MEDIUM / LOW totals for Engineering should be shown, with no employee names or individual risk scores.
+
+### 3.2.4 Skills & Talent Intelligence
+
+1. As **Marcus**, open **People Analytics → Skills Intelligence**. Check the skill gaps chart, the key-person risk list, and the department × skill heatmap.
+2. In the **Role Matcher**, select a role such as **Senior Software Engineer**. The top 5 internal matches should appear. No one should be recommended for a role below their current level.
+3. Check **Open Jobs**. Each open requisition should show its top 3 internal matches.
+4. As **Sarah**, open the page. Only Engineering should be shown and risk data should be hidden. As **Alex**, only **My Career Map** should be shown, with Alex's skills, best next roles, and skills to learn.
+
+### 3.2.5 Scenario Analysis & Decision Support
+
+1. As **Marcus**, open **People Analytics → Scenario Analysis** and run the **Hiring Freeze (6 mo)** template. Headcount should end below the baseline, and no savings from exits should be counted.
+2. Run **+8% for Underpaid**. High-risk employees should decrease, and exits avoided and the net effect should be shown in the summary sentence.
+3. Run **Cost Cut 10%**. Check the skills impact and any critical warning for a lost expert.
+4. Save two scenarios, duplicate one, and open **Compare** to see them side by side. Run the **Break-even Finder** for one department.
+5. Open Core HR and verify that no employee, salary, or department has changed. As **Sarah** and **Alex**, verify that the Scenario Analysis menu is not shown.
+
+### Automated Tests
+
+From the repository root, with the backend virtual environment activated:
+
+```bash
+cd backend
+python -m pip install -r requirements.txt
+python -m pytest -q tests -k analytics
+```
+
+The 70 Person 3 tests cover role restrictions, dashboard formulas, the attrition model (training, cross-validation, and no future data), forecasting and hiring plans, skill matching, and the scenario engine.
+
+
 ## 5. Person 4 - AI & Automation use cases
 
 Follow the Quick Start, apply the latest Alembic migrations, and use a freshly seeded local demo database with the training catalog and skill mappings loaded. Start Ollama with `qwen3.5:9b` for policy answers, recommendation explanations, and survey comment analysis.
